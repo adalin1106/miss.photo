@@ -1,0 +1,1727 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>小姐愛拍照管理系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .modal { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); z-index: 50; }
+        .modal.active { display: flex; }
+        .custom-shadow { box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05); }
+        input, select, textarea { transition: all 0.2s; }
+        input:focus, select:focus, textarea:focus { border-color: #ec4899; outline: none; ring: 2px; ring-color: #fbcfe8; }
+        
+        .badge-giant { 
+            font-size: 1.1rem; 
+            padding: 0.5rem 1.25rem; 
+            font-weight: 900; 
+            border-radius: 0.75rem; 
+            display: inline-block;
+            letter-spacing: 0.05em;
+        }
+        .detail-card {
+            border-left: 4px solid #e2e8f0;
+            padding-left: 1rem;
+        }
+        .card-accent-pink { border-left: 4px solid #ec4899; }
+        .card-accent-blue { border-left: 4px solid #3b82f6; }
+        
+        .draggable-item { cursor: move; transition: transform 0.2s; }
+        .draggable-item.dragging { opacity: 0.5; transform: scale(0.98); border: 2px dashed #ec4899 !important; }
+
+        /* 月曆樣式優化 */
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 1px;
+            background-color: #e2e8f0;
+            border: 1px solid #e2e8f0;
+        }
+        .calendar-day {
+            background-color: white;
+            min-height: 80px;
+            padding: 8px;
+            transition: background 0.2s;
+        }
+        .calendar-day:hover { background-color: #fdf2f8; }
+        .day-has-event { background-color: #fff1f2; }
+        .event-dot {
+            width: 6px;
+            height: 6px;
+            background-color: #ec4899;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 2px;
+        }
+        
+        /* 直立式班表樣式 */
+        .schedule-card {
+            border-left: 4px solid #cbd5e1;
+            user-select: none; /* 防止拖動時選中文字 */
+        }
+        /* 1) 午宴藍色，晚宴紅色區分 */
+        .schedule-card.lunch { border-left-color: #3b82f6; background-color: #eff6ff; }
+        .schedule-card.dinner { border-left-color: #ef4444; background-color: #fef2f2; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+    <!-- 導覽列 -->
+    <nav class="bg-white border-b border-slate-200 p-4 sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto flex justify-between items-center">
+            <h1 class="text-xl font-bold flex items-center text-pink-600">
+                <span class="mr-2">📸</span> 小姐愛拍照管理系統
+            </h1>
+            <div class="flex space-x-2">
+                <div id="authStatus" class="text-xs text-slate-400 mr-4 flex items-center italic text-right">連線中...</div>
+                <button onclick="exportData()" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-sm font-medium transition">匯出 JSON</button>
+                <button onclick="triggerImport()" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-sm font-medium transition">匯入 JSON</button>
+                <input type="file" id="importInput" class="hidden" accept=".json" onchange="importData(event)">
+            </div>
+        </div>
+    </nav>
+
+    <div class="max-w-full mx-auto p-4 md:p-8">
+        <!-- 頁籤導覽 -->
+        <div class="flex flex-wrap gap-2 bg-slate-200/50 p-1 rounded-xl mb-8 w-fit">
+            <button onclick="showTab('events')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all" data-tab="events">場次管理</button>
+            <button onclick="showTab('schedule')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="schedule">班表預覽</button>
+            <button onclick="showTab('finance')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="finance">年度財務</button>
+            <button onclick="showTab('consumables')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="consumables">耗材統計</button>
+            <button onclick="showTab('plannerStats')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="plannerStats">婚顧統計</button>
+            <button onclick="showTab('payroll')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="payroll">薪資統計</button>
+            <button onclick="showTab('sunsun')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="sunsun">孫孫統計</button>
+            <button onclick="showTab('stats')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="stats">機型分析</button>
+            <button onclick="showTab('staff')" class="tab-btn px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500" data-tab="staff">設定</button>
+        </div>
+
+        <!-- 場次管理 -->
+        <section id="events" class="tab-content active">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                <div>
+                    <h2 class="text-2xl font-bold text-slate-900">場次管理</h2>
+                    <p class="text-slate-500 text-sm">管理活動詳情與人員配置</p>
+                </div>
+                <div class="flex flex-wrap gap-2 items-center">
+                    <div class="flex items-center gap-2 bg-indigo-50 p-1.5 rounded-xl border border-indigo-100 shadow-sm">
+                        <label class="text-[10px] font-black text-indigo-400 ml-1">通知日期：</label>
+                        <input type="date" id="manualNotifyDate" class="bg-white border border-indigo-200 p-1.5 rounded-lg text-xs font-bold focus:ring-2 focus:ring-indigo-400">
+                        <button id="sendLineBtn" onclick="sendTomorrowSchedule()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-md hover:bg-indigo-700 transition flex items-center gap-2">
+                            <span>📢 手動發送通知</span>
+                        </button>
+                    </div>
+                    
+                    <div class="flex items-center gap-2">
+                        <input type="date" id="filterDate" onchange="renderEventList()" class="bg-white border border-slate-200 p-2 rounded-lg text-sm">
+                        <button onclick="exportDateDetailsAsText()" class="bg-blue-500 hover:bg-blue-600 text-white px-3 py-2 rounded-lg text-xs font-bold shadow-sm transition">📄 匯出尾款明細</button>
+                    </div>
+                    
+                    <select id="filterYear" onchange="renderEventList()" class="bg-white border border-slate-200 p-2 rounded-lg text-sm">
+                        <option value="全部">全部年份</option>
+                    </select>
+
+                    <select id="filterMonth" onchange="renderEventList(); checkCalendarTrigger();" class="bg-white border border-slate-200 p-2 rounded-lg text-sm">
+                        <option value="全部">全部月份</option>
+                        <option value="01">1月</option><option value="02">2月</option><option value="03">3月</option>
+                        <option value="04">4月</option><option value="05">5月</option><option value="06">6月</option>
+                        <option value="07">7月</option><option value="08">8月</option><option value="09">9月</option>
+                        <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+                    </select>
+
+                    <select id="filterDay" onchange="renderEventList()" class="bg-white border border-slate-200 p-2 rounded-lg text-sm">
+                        <option value="全部">全部日期</option>
+                    </select>
+
+                    <select id="filterSession" onchange="renderEventList()" class="bg-white border border-slate-200 p-2 rounded-lg text-sm">
+                        <option value="全部">全部(時段)</option>
+                        <option value="午宴">僅看午宴</option>
+                        <option value="晚宴">僅看晚宴</option>
+                    </select>
+                    <button onclick="resetEventFilters()" class="text-xs text-slate-400 hover:text-pink-600 px-2">清除篩選</button>
+                    <button onclick="openEventModal()" class="bg-pink-600 text-white px-5 py-2.5 rounded-xl shadow-lg shadow-pink-200 hover:bg-pink-700 transition font-bold ml-2">＋ 新增場次</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 gap-8" id="eventList"></div>
+        </section>
+
+        <!-- 班表預覽 -->
+        <section id="schedule" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-slate-900">班表預覽</h2>
+                    <p class="text-xs text-slate-400">午宴、晚宴分排顯示，支援多日期範圍並排閱覽（可拖動場次卡片排序）</p>
+                </div>
+                <div class="flex flex-wrap gap-4 items-center">
+                    <div class="flex gap-2 items-end">
+                        <div class="w-40">
+                            <label class="block text-xs font-bold text-slate-400 mb-1">起始日期</label>
+                            <input type="date" id="scheduleStartDate" onchange="renderSchedule()" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                        </div>
+                        <div class="text-slate-300 pb-2">至</div>
+                        <div class="w-40">
+                            <label class="block text-xs font-bold text-slate-400 mb-1">結束日期</label>
+                            <input type="date" id="scheduleEndDate" onchange="renderSchedule()" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                        </div>
+                    </div>
+                    <div class="h-8 w-px bg-slate-200 mx-2 hidden md:block"></div>
+                    <div class="w-32">
+                        <label class="block text-xs font-bold text-slate-400 mb-1">或按年份</label>
+                        <select id="scheduleYear" onchange="renderSchedule()" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-bold"></select>
+                    </div>
+                    <div class="w-32">
+                        <label class="block text-xs font-bold text-slate-400 mb-1">月份</label>
+                        <select id="scheduleMonth" onchange="renderSchedule()" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-bold">
+                            <option value="全部">全部月份</option>
+                            <option value="01">1月</option><option value="02">2月</option><option value="03">3月</option>
+                            <option value="04">4月</option><option value="05">5月</option><option value="06">6月</option>
+                            <option value="07">7月</option><option value="08">8月</option><option value="09">9月</option>
+                            <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+                        </select>
+                    </div>
+                    <div class="w-32">
+                        <label class="block text-xs font-bold text-slate-400 mb-1">顯示順序</label>
+                        <select id="scheduleOrderSelect" onchange="updateScheduleOrder(this.value)" class="w-full p-2 border border-pink-200 rounded-lg text-sm font-bold text-pink-600 bg-pink-50">
+                            <option value="lunchFirst">午宴優先</option>
+                            <option value="dinnerFirst">晚宴優先</option>
+                        </select>
+                    </div>
+                    <button onclick="resetScheduleFilters()" class="mt-5 text-xs text-slate-400 hover:text-pink-600 px-2">清除篩選</button>
+                </div>
+            </div>
+            <div id="scheduleContainer" class="space-y-10"></div>
+        </section>
+
+        <!-- 年度財務 -->
+        <section id="finance" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold">查詢條件</h2>
+                    <button onclick="exportToExcel('finance')" class="text-xs bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg font-bold text-emerald-600 border border-emerald-100 transition">
+                        📊 匯出財務 Excel
+                    </button>
+                </div>
+                <div class="flex gap-4">
+                    <div class="w-48">
+                        <label class="block text-xs font-bold text-slate-400 mb-1">年份</label>
+                        <select id="financeYear" onchange="renderFinance()" class="w-full p-2.5 border border-slate-200 rounded-lg font-bold"></select>
+                    </div>
+                    <div class="w-48">
+                        <label class="block text-xs font-bold text-slate-400 mb-1">月份</label>
+                        <select id="financeMonth" onchange="renderFinance()" class="w-full p-2.5 border border-slate-200 rounded-lg font-bold">
+                            <option value="全部">全部月份</option>
+                            <option value="01">1月</option><option value="02">2月</option><option value="03">3月</option>
+                            <option value="04">4月</option><option value="05">5月</option><option value="06">6月</option>
+                            <option value="07">7月</option><option value="08">8月</option><option value="09">9月</option>
+                            <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div id="financeSummary" class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8"></div>
+            <div class="bg-white rounded-2xl border border-slate-200 custom-shadow overflow-x-auto" id="financeTable"></div>
+        </section>
+
+        <!-- 耗材統計 -->
+        <section id="consumables" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-lg font-bold">耗材購買紀錄</h2>
+                    <div class="w-48">
+                        <select id="conMonthFilter" onchange="renderConsumables()" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                            <option value="全部">全部月份</option>
+                            <option value="01">1月</option><option value="02">2月</option><option value="03">3月</option>
+                            <option value="04">4月</option><option value="05">5月</option><option value="06">6月</option>
+                            <option value="07">7月</option><option value="08">8月</option><option value="09">9月</option>
+                            <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl">
+                    <input type="hidden" id="conEditId">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">購買日期</label>
+                        <input type="date" id="conDate" class="w-full p-2 border border-slate-200 rounded-lg">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">項目名稱</label>
+                        <select id="conName" class="w-full p-2 border border-slate-200 rounded-lg consumable-select"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">金額</label>
+                        <input type="number" id="conAmount" placeholder="0" class="w-full p-2 border border-slate-200 rounded-lg">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">數量</label>
+                        <div class="flex gap-2">
+                            <input type="number" id="conQty" placeholder="1" class="w-full p-2 border border-slate-200 rounded-lg">
+                            <button id="conBtn" onclick="addConsumable()" class="bg-pink-600 text-white px-4 py-2 rounded-lg font-bold whitespace-nowrap">新增紀錄</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div id="consumablesCategorySummary" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8"></div>
+            <div id="consumablesList" class="bg-white rounded-2xl border border-slate-200 custom-shadow overflow-hidden"></div>
+        </section>
+
+        <!-- 婚顧統計 -->
+        <section id="plannerStats" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-pink-600">婚顧介紹費查詢</h2>
+                    <button onclick="exportToExcel('planner')" class="text-xs bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg font-bold text-emerald-600 border border-emerald-100 transition">
+                        📊 匯出婚顧 Excel
+                    </button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">年份</label><select id="planYear" class="w-full p-2.5 border border-slate-200 rounded-lg font-bold"></select></div>
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">月份</label><select id="planMonth" class="w-full p-2.5 border border-slate-200 rounded-lg"><option value="全部">全部月份</option><option value="01">1月</option><option value="02">2月</option><option value="03">3月</option><option value="04">4月</option><option value="05">5月</option><option value="06">6月</option><option value="07">7月</option><option value="08">8月</option><option value="09">9月</option><option value="10">10月</option><option value="11">11月</option><option value="12">12月</option></select></div>
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">合作婚顧廠商</label><select id="planSelect" class="w-full p-2.5 border border-slate-200 rounded-xl planner-select"></select></div>
+                    <div class="flex items-end"><button onclick="renderPlannerResults()" class="w-full bg-pink-600 text-white p-2.5 rounded-lg font-bold hover:bg-pink-700 transition">搜尋結算</button></div>
+                </div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 custom-shadow overflow-hidden" id="plannerResultsContainer"></div>
+        </section>
+
+        <!-- 薪資統計 -->
+        <section id="payroll" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-emerald-600">人員薪資查詢</h2>
+                    <button onclick="exportToExcel('payroll')" class="text-xs bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg font-bold text-emerald-600 border border-emerald-100 transition">
+                        📊 匯出薪資 Excel
+                    </button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">年份</label><select id="payYear" class="w-full p-2.5 border border-slate-200 rounded-lg font-bold"></select></div>
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">月份</label><select id="payMonth" class="w-full p-2.5 border border-slate-200 rounded-lg"><option value="全部">全部月份</option><option value="01">1月</option><option value="02">2月</option><option value="03">3月</option><option value="04">4月</option><option value="05">5月</option><option value="06">6月</option><option value="07">7月</option><option value="08">8月</option><option value="09">9月</option><option value="10">10月</option><option value="11">11月</option><option value="12">12月</option></select></div>
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">人員</label><select id="payStaff" class="w-full p-2.5 border border-slate-200 rounded-lg staff-select"></select></div>
+                    <div class="flex items-end"><button onclick="renderPayroll()" class="w-full bg-emerald-600 text-white p-2.5 rounded-lg font-bold">搜尋薪資</button></div>
+                </div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 custom-shadow overflow-hidden" id="payrollContainer"></div>
+        </section>
+
+        <!-- 孫孫統計 -->
+        <section id="sunsun" class="tab-content">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200 custom-shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-amber-600">孫孫薪資統計</h2>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">年份</label><select id="sunYear" class="w-full p-2.5 border border-slate-200 rounded-lg font-bold"></select></div>
+                    <div><label class="block text-xs font-bold text-slate-400 mb-1">月份</label><select id="sunMonth" class="w-full p-2.5 border border-slate-200 rounded-lg"><option value="全部">全部月份</option><option value="01">1月</option><option value="02">2月</option><option value="03">3月</option><option value="04">4月</option><option value="05">5月</option><option value="06">6月</option><option value="07">7月</option><option value="08">8月</option><option value="09">9月</option><option value="10">10月</option><option value="11">11月</option><option value="12">12月</option></select></div>
+                    <div class="flex items-end"><button onclick="renderSunSunStats()" class="w-full bg-amber-500 text-white p-2.5 rounded-lg font-bold hover:bg-amber-600 transition">查詢統計</button></div>
+                </div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 custom-shadow overflow-hidden" id="sunsunContainer"></div>
+        </section>
+
+        <!-- 機型統計 -->
+        <section id="stats" class="tab-content">
+            <div id="machineStats" class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8"></div>
+        </section>
+
+        <!-- 設定 -->
+        <section id="staff" class="tab-content">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+                <div class="bg-white p-8 rounded-2xl border border-slate-200 custom-shadow flex flex-col">
+                    <h2 class="text-xl font-bold mb-6 text-center">工作人員名單 (LINE 串聯)</h2>
+                    <div class="flex space-x-2 mb-6">
+                        <input type="text" id="newStaffName" placeholder="輸入姓名" class="flex-1 p-2.5 border border-slate-200 rounded-lg">
+                        <button onclick="addStaff('staff')" class="bg-slate-900 text-white px-5 py-2.5 rounded-lg font-bold">新增人員</button>
+                    </div>
+                    <div id="staffList" class="space-y-3 mb-8"></div>
+                    
+                    <div class="mt-auto pt-6 border-t border-slate-100">
+                        <h3 class="text-sm font-black text-indigo-500 uppercase mb-4">LINE Bot 雲端自動發送設定</h3>
+                        <div class="space-y-3">
+                            <div>
+                                <label class="block text-[10px] font-bold text-slate-400 mb-1">Channel Access Token</label>
+                                <input type="password" id="lineTokenInput" placeholder="請貼上 Token..." 
+                                    onchange="saveLineConfig()"
+                                    class="w-full p-2 border border-slate-200 rounded text-xs">
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="block text-[10px] font-bold text-slate-400 mb-1">Channel ID</label>
+                                    <input type="text" id="lineChannelId" onchange="saveLineConfig()" class="w-full p-2 border border-slate-200 rounded text-xs bg-slate-50">
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-slate-400 mb-1">Channel Secret</label>
+                                    <input type="password" id="lineSecret" onchange="saveLineConfig()" class="w-full p-2 border border-slate-200 rounded text-xs bg-slate-50">
+                                </div>
+                            </div>
+                            <div class="pt-2 border-t border-slate-50">
+                                <label class="block text-[10px] font-bold text-indigo-600 mb-1">雲端每日定時發送時間 (24h)</label>
+                                <div class="flex gap-2">
+                                    <input type="time" id="lineAutoTime" onchange="saveLineConfig()" class="flex-1 p-2 border border-indigo-100 rounded text-xs bg-indigo-50/30">
+                                    <button onclick="testLineToken()" class="bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-2 py-1 rounded text-[10px] font-black transition">測試連線</button>
+                                </div>
+                                <div id="lastSentDisplay" class="mt-2 text-[9px] text-slate-400 italic">雲端最後發送紀錄：載入中...</div>
+                                <div class="mt-1 text-[8px] text-slate-400">※ 務必在 GAS 設定「每分鐘執行一次」觸發器</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-8 pt-6 border-t border-slate-100">
+                        <h3 class="text-sm font-black text-slate-400 uppercase mb-4">每月底薪設定</h3>
+                        <div class="mb-4">
+                            <label class="block text-xs font-bold text-slate-400 mb-1">選擇設定月份</label>
+                            <input type="month" id="salaryMonthPicker" onchange="renderMonthlySalaryInputs()" class="w-full p-2 border border-slate-200 rounded-lg font-bold">
+                        </div>
+                        <div id="monthlySalaryInputs" class="space-y-3 mb-4 max-h-60 overflow-y-auto pr-2"></div>
+                        <button onclick="saveMonthlySalaries()" class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-100">儲存本月底薪</button>
+                    </div>
+                </div>
+                <div class="bg-white p-8 rounded-2xl border border-slate-200 custom-shadow">
+                    <h2 class="text-xl font-bold mb-6 text-center">婚顧問廠商名單</h2>
+                    <div class="flex space-x-2 mb-6">
+                        <input type="text" id="newPlannerName" placeholder="輸入廠商/婚顧名" class="flex-1 p-2.5 border border-slate-200 rounded-lg">
+                        <button onclick="addStaff('planner')" class="bg-pink-600 text-white px-5 py-2.5 rounded-lg font-bold">新增</button>
+                    </div>
+                    <div id="plannerList" class="space-y-3"></div>
+                </div>
+                <div class="bg-white p-8 rounded-2xl border border-slate-200 custom-shadow">
+                    <h2 class="text-xl font-bold mb-6 text-center">機型項目清單</h2>
+                    <div class="flex space-x-2 mb-6">
+                        <input type="text" id="newMachineType" placeholder="如：拍貼機" class="flex-1 p-2.5 border border-slate-200 rounded-lg">
+                        <button onclick="addStaff('machine')" class="bg-pink-600 text-white px-5 py-2.5 rounded-lg font-bold">新增</button>
+                    </div>
+                    <div id="machineTypeList" class="space-y-3"></div>
+                </div>
+                <div class="bg-white p-8 rounded-2xl border border-slate-200 custom-shadow">
+                    <h2 class="text-xl font-bold mb-6 text-center">耗材項目清單</h2>
+                    <div class="flex space-x-2 mb-6">
+                        <input type="text" id="newConsumableItem" placeholder="如：相紙、色帶" class="flex-1 p-2.5 border border-slate-200 rounded-lg">
+                        <button onclick="addStaff('consumable')" class="bg-blue-600 text-white px-5 py-2.5 rounded-lg font-bold">新增</button>
+                    </div>
+                    <div id="consumableItemList" class="space-y-3"></div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- 編輯場次彈窗 -->
+    <div id="eventModal" class="modal items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+                <h3 id="modalTitle" class="text-xl font-black text-slate-900">編輯場次詳情</h3>
+                <button onclick="closeEventModal()" class="text-3xl font-bold text-slate-400 hover:text-pink-600 transition">&times;</button>
+            </div>
+            <form id="eventForm" class="p-8 overflow-y-auto flex-1" onsubmit="event.preventDefault();">
+                <input type="hidden" id="eventId">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-6">
+                    <div class="md:col-span-3 flex justify-between items-center">
+                        <h4 class="text-sm font-bold text-pink-500 border-l-4 border-pink-500 pl-2">基本資訊</h4>
+                        <div class="flex items-center gap-2 bg-slate-100 px-3 py-1 rounded-lg">
+                            <label class="text-[10px] font-bold text-slate-500">排序權重:</label>
+                            <input type="number" id="sortOrder" placeholder="0" class="w-16 p-1 text-xs border border-slate-200 rounded text-center font-bold">
+                        </div>
+                    </div>
+                    <div><label class="block text-xs font-bold text-slate-500 mb-1">日期 *</label><input type="date" id="date" required onchange="updateAllSalaries()" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold"></div>
+                    <div><label class="block text-xs font-bold text-slate-500 mb-1">時段</label><select id="sessionType" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold"><option value="午宴">午宴</option><option value="晚宴">晚宴</option></select></div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 mb-1">機型</label>
+                            <select id="machineType" class="w-full p-2.5 border border-slate-200 rounded-xl font-black text-pink-600 machine-type-select"></select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 mb-1">機台辨識碼</label>
+                            <input type="text" id="machineId" placeholder="輸入辨識碼" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-slate-600">
+                        </div>
+                    </div>
+                    
+                    <div><label class="block text-xs font-bold text-slate-500 mb-1">新人姓名</label><input type="text" id="clientName" class="w-full p-2.5 border border-slate-200 rounded-xl"></div>
+                    <div><label class="block text-xs font-bold text-slate-500 mb-1">活動地點</label><input type="text" id="location" class="w-full p-2.5 border border-slate-200 rounded-xl"></div>
+                    <div><label class="block text-xs font-bold text-slate-500 mb-1">廳別樓層</label><input type="text" id="floor" class="w-full p-2.5 border border-slate-200 rounded-xl"></div>
+                    
+                    <div class="md:col-span-3 pt-4"><h4 class="text-sm font-bold text-blue-500 border-l-4 border-blue-500 pl-2">場次細項設定</h4></div>
+                    <div class="md:col-span-3 grid grid-cols-2 md:grid-cols-4 gap-4 p-4 bg-blue-50/30 rounded-2xl border border-blue-100">
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="isPlannerEvent" class="w-4 h-4 accent-blue-600"><span>婚顧場</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="hasTV" class="w-4 h-4 accent-blue-600"><span>電視機</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="hasPhone" class="w-4 h-4 accent-blue-600"><span>電話機</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="needsCutter" class="w-4 h-4 accent-blue-600"><span>裁刀</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="enableQRCode" class="w-4 h-4 accent-blue-600"><span>QRCODE</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="enableGIF" class="w-4 h-4 accent-blue-600"><span>GIF</span></label>
+                        <label class="flex items-center space-x-2 cursor-pointer text-sm font-bold"><input type="checkbox" id="enableBWFilter" class="w-4 h-4 accent-blue-600"><span>黑白濾鏡</span></label>
+                        
+                        <div class="col-span-1">
+                            <label class="block text-[10px] font-bold text-blue-400 mb-1">場次自訂底色 (HEX)</label>
+                            <input type="text" id="cardBgColor" placeholder="#FFFFFF" class="w-full p-2 border border-blue-200 rounded-lg text-sm font-bold">
+                        </div>
+
+                        <div class="col-span-1">
+                            <label class="block text-[10px] font-bold text-blue-400 mb-1">桌卡張數</label>
+                            <input type="number" id="tableCardCount" placeholder="0" class="w-full p-2 border border-blue-200 rounded-lg text-sm">
+                        </div>
+                        <div class="col-span-1">
+                            <label class="block text-[10px] font-bold text-blue-400 mb-1">抵達時間</label>
+                            <input type="text" id="arrivalTime" placeholder="如 10:30" class="w-full p-2 border border-blue-200 rounded-lg text-sm font-bold">
+                        </div>
+                        <div class="col-span-1">
+                            <label class="block text-[10px] font-bold text-blue-400 mb-1">服務時間</label>
+                            <input type="text" id="serviceTime" placeholder="如 12:00-15:30" class="w-full p-2 border border-blue-200 rounded-lg text-sm font-bold">
+                        </div>
+                        <div class="col-span-2 md:col-span-4">
+                            <label class="block text-[10px] font-bold text-blue-400 mb-1">場次備註</label>
+                            <textarea id="eventNotes" rows="2" placeholder="請輸入本場次特殊備註..." class="w-full p-2 border border-blue-200 rounded-lg text-sm"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="md:col-span-3 pt-4"><h4 class="text-sm font-bold text-pink-500 border-l-4 border-pink-500 pl-2">財務資訊</h4></div>
+                    <div class="md:col-span-1"><label class="block text-xs font-bold text-slate-500 mb-1">訂單總金額</label><input type="number" id="totalAmount" oninput="calculateBalance()" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-pink-600"></div>
+                    <div class="md:col-span-1"><label class="block text-xs font-bold text-slate-500 mb-1">訂金金額</label><input type="number" id="depositAmount" oninput="calculateBalance()" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-blue-600"></div>
+                    <div class="md:col-span-1"><label class="block text-xs font-bold text-slate-500 mb-1">尾款金額</label><input type="number" id="balance" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-emerald-600"></div>
+                    
+                    <div class="flex items-center space-x-3 h-full pt-4">
+                        <label class="flex items-center space-x-2 cursor-pointer font-bold text-slate-700">
+                            <input type="checkbox" id="hasInvoice" class="w-5 h-5 accent-pink-500">
+                            <span>是否開立發票</span>
+                        </label>
+                    </div>
+                    <div class="md:col-span-1">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">稅務金額</label>
+                        <input type="number" id="taxAmount" placeholder="0" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-slate-600">
+                    </div>
+                    <div class="md:col-span-1">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">貨運費用</label>
+                        <input type="number" id="freightFee" placeholder="0" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-slate-600">
+                    </div>
+
+                    <div class="md:col-span-3 pt-4"><h4 class="text-sm font-bold text-blue-500 border-l-4 border-blue-500 pl-2">婚顧資訊</h4></div>
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">婚顧問廠商/名稱</label>
+                        <select id="plannerName" class="w-full p-2.5 border border-slate-200 rounded-xl planner-select"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">介紹費 (成本)</label>
+                        <input type="number" id="referralFee" placeholder="0" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-orange-600">
+                    </div>
+
+                    <div class="md:col-span-3 pt-4"><h4 class="text-sm font-bold text-pink-500 border-l-4 border-pink-500 pl-2">人員配置與其他</h4></div>
+                    <div class="md:col-span-3 grid grid-cols-1 md:grid-cols-4 gap-4">
+                        <!-- 工作人員 1 -->
+                        <div class="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                            <label class="text-xs font-black text-slate-400 uppercase mb-2 block">工作人員 1</label>
+                            <select id="staff1Name" onchange="window.autoFillBaseSalary(1, this.value)" class="w-full p-2.5 border border-slate-200 rounded-lg staff-select mb-4 font-bold"></select>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="text-[10px] font-bold text-slate-400">底薪</label><input type="number" id="staff1Base" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">津貼</label><input type="number" id="staff1Adj" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-400">獎金</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="checkbox" id="staff1BonusCheck" onchange="window.toggleBonus(1, this.checked)" class="w-3.5 h-3.5 accent-emerald-500">
+                                        <input type="number" id="staff1Bonus" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-emerald-600">
+                                    </div>
+                                </div>
+                                <div><label class="text-[10px] font-bold text-slate-400">罰款</label><input type="number" id="staff1Penalty" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-red-500"></div>
+                                <input type="hidden" id="staff1FullAttendance">
+                                <div><label class="text-[10px] font-bold text-slate-400">其他金額</label><input type="number" id="staff1OtherAmount" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm font-bold text-slate-600"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">其他備註</label><input type="text" id="staff1OtherRemark" placeholder="說明" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                            </div>
+                        </div>
+                        <!-- 工作人員 2 -->
+                        <div class="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                            <label class="text-xs font-black text-slate-400 uppercase mb-2 block">工作人員 2</label>
+                            <select id="staff2Name" onchange="window.autoFillBaseSalary(2, this.value)" class="w-full p-2.5 border border-slate-200 rounded-lg staff-select mb-4 font-bold"></select>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="text-[10px] font-bold text-slate-400">底薪</label><input type="number" id="staff2Base" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">津貼</label><input type="number" id="staff2Adj" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-400">獎金</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="checkbox" id="staff2BonusCheck" onchange="window.toggleBonus(2, this.checked)" class="w-3.5 h-3.5 accent-emerald-500">
+                                        <input type="number" id="staff2Bonus" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-emerald-600">
+                                    </div>
+                                </div>
+                                <div><label class="text-[10px] font-bold text-slate-400">罰款</label><input type="number" id="staff2Penalty" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-red-500"></div>
+                                <input type="hidden" id="staff2FullAttendance">
+                                <div><label class="text-[10px] font-bold text-slate-400">其他金額</label><input type="number" id="staff2OtherAmount" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm font-bold text-slate-600"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">其他備註</label><input type="text" id="staff2OtherRemark" placeholder="說明" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                            </div>
+                        </div>
+                        <!-- 工作人員 3 -->
+                        <div class="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                            <label class="text-xs font-black text-slate-400 uppercase mb-2 block">工作人員 3</label>
+                            <select id="staff3Name" onchange="window.autoFillBaseSalary(3, this.value)" class="w-full p-2.5 border border-slate-200 rounded-lg staff-select mb-4 font-bold"></select>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="text-[10px] font-bold text-slate-400">底薪</label><input type="number" id="staff3Base" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">津貼</label><input type="number" id="staff3Adj" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-400">獎金</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="checkbox" id="staff3BonusCheck" onchange="window.toggleBonus(3, this.checked)" class="w-3.5 h-3.5 accent-emerald-500">
+                                        <input type="number" id="staff3Bonus" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-emerald-600">
+                                    </div>
+                                </div>
+                                <div><label class="text-[10px] font-bold text-slate-400">罰款</label><input type="number" id="staff3Penalty" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-red-500"></div>
+                                <input type="hidden" id="staff3FullAttendance">
+                                <div><label class="text-[10px] font-bold text-slate-400">其他金額</label><input type="number" id="staff3OtherAmount" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm font-bold text-slate-600"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">其他備註</label><input type="text" id="staff3OtherRemark" placeholder="說明" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                            </div>
+                        </div>
+                        <!-- 工作人員 4 -->
+                        <div class="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                            <label class="text-xs font-black text-slate-400 uppercase mb-2 block">工作人員 4</label>
+                            <select id="staff4Name" onchange="window.autoFillBaseSalary(4, this.value)" class="w-full p-2.5 border border-slate-200 rounded-lg staff-select mb-4 font-bold"></select>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="text-[10px] font-bold text-slate-400">底薪</label><input type="number" id="staff4Base" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">津貼</label><input type="number" id="staff4Adj" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-400">獎金</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="checkbox" id="staff4BonusCheck" onchange="window.toggleBonus(4, this.checked)" class="w-3.5 h-3.5 accent-emerald-500">
+                                        <input type="number" id="staff4Bonus" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-emerald-600">
+                                    </div>
+                                </div>
+                                <div><label class="text-[10px] font-bold text-slate-400">罰款</label><input type="number" id="staff4Penalty" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm text-red-500"></div>
+                                <input type="hidden" id="staff4FullAttendance">
+                                <div><label class="text-[10px] font-bold text-slate-400">其他金額</label><input type="number" id="staff4OtherAmount" placeholder="0" class="w-full p-2 border border-slate-100 rounded text-sm font-bold text-slate-600"></div>
+                                <div><label class="text-[10px] font-bold text-slate-400">其他備註</label><input type="text" id="staff4OtherRemark" placeholder="說明" class="w-full p-2 border border-slate-100 rounded text-sm"></div>
+                            </div>
+                        </div>
+
+                        <!-- 運送人員詳細設定 -->
+                        <div class="p-5 bg-slate-100/50 rounded-2xl border border-pink-200 shadow-sm md:col-span-4">
+                            <label class="text-xs font-black text-pink-600 uppercase mb-4 block">📦 運送人員與交接細節</label>
+                            <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-500">運送人員</label>
+                                    <select id="deliveryStaff" onchange="window.autoFillBaseSalary('delivery', this.value)" class="w-full p-2 border border-slate-200 rounded-lg staff-select font-bold text-sm"></select>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-500">運送人員底薪</label>
+                                    <input type="number" id="deliveryBase" placeholder="0" class="w-full p-2 border border-slate-200 rounded-lg text-sm font-bold">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-500">上貨地點與時間</label>
+                                    <input type="text" id="deliveryLoadInfo" placeholder="如：倉庫 09:00" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-500">目的地與抵達時間</label>
+                                    <input type="text" id="deliveryDestInfo" placeholder="如：林酒店 10:30" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-slate-500">撤場時間與目的地</label>
+                                    <input type="text" id="deliveryStrikeInfo" placeholder="如：21:30 回公司" class="w-full p-2 border border-slate-200 rounded-lg text-sm">
+                                </div>
+                                <div class="md:col-span-5">
+                                    <label class="text-[10px] font-bold text-slate-500">現場交接人員 (負責對接運送人員)</label>
+                                    <select id="deliveryHandoverStaff" class="w-full p-2 border border-slate-200 rounded-lg staff-select font-bold text-sm"></select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="md:col-span-3 flex items-center space-x-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                        <label class="flex items-center space-x-2 cursor-pointer font-black text-slate-700">
+                            <input type="checkbox" id="isSunSun" class="w-6 h-6 accent-pink-500">
+                            <span class="text-lg">孫孫</span>
+                        </label>
+                    </div>
+
+                    <!-- 場地圖上傳欄位 -->
+                    <div class="md:col-span-3 pt-4"><h4 class="text-sm font-bold text-indigo-500 border-l-4 border-indigo-500 pl-2">場地平面圖 / 配置圖</h4></div>
+                    <div class="md:col-span-3 p-5 bg-indigo-50/30 rounded-2xl border border-indigo-100">
+                        <label class="block text-xs font-bold text-slate-500 mb-2">上傳場地圖 (發送 LINE 通知時會一併傳送給工作人員)</label>
+                        <div class="flex items-center gap-4">
+                            <input type="file" id="venueMapInput" accept="image/*" onchange="window.handleVenueMapUpload(event)" class="text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer">
+                            <input type="hidden" id="venueMapData">
+                        </div>
+                        <div id="venueMapPreview" class="mt-4 hidden">
+                            <div class="relative w-fit">
+                                <img id="venueMapImg" src="" class="max-w-xs rounded-xl border border-indigo-200 shadow-sm">
+                                <button type="button" onclick="window.clearVenueMap()" class="absolute -top-2 -right-2 bg-red-500 text-white w-6 h-6 rounded-full font-bold flex items-center justify-center shadow-md">✕</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-8 flex gap-4">
+                    <button type="button" id="saveBtn" onclick="window.saveEvent()" class="flex-1 bg-pink-600 text-white py-4 rounded-xl font-bold shadow-lg hover:bg-pink-700 transition text-lg">儲存場次資料</button>
+                    <button type="button" onclick="window.closeEventModal()" class="px-8 py-4 border border-slate-200 rounded-xl font-bold text-slate-400 hover:bg-slate-50 transition">取消</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 大月曆彈窗 -->
+    <div id="calendarModal" class="modal items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-pink-50/50">
+                <div>
+                    <h3 id="calendarTitle" class="text-xl font-black text-pink-600">場次預覽月曆</h3>
+                    <p class="text-xs text-slate-400">點擊日期可快速篩選</p>
+                </div>
+                <button onclick="window.closeCalendar()" class="text-3xl font-bold text-slate-400 hover:text-pink-600 transition">&times;</button>
+            </div>
+            <div id="calendarBody" class="p-6 overflow-y-auto flex-1">
+                <!-- 月曆將由 JavaScript 生成 -->
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase 配置
+        const firebaseConfig = {
+            apiKey: "AIzaSyB1UbGfe1nulP0E2dpxhOKgD_4_XgIfdKQ", 
+            authDomain: "missphoto-ada.firebaseapp.com",
+            projectId: "missphoto-ada",
+            storageBucket: "missphoto-ada.firebasestorage.app",
+            messagingSenderId: "20123426164",
+            appId: "1:20123426164:web:ec2f897724213aa2ae2021",
+            measurementId: "G-VBM1R2CXHJ"
+        };
+
+        const config = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : firebaseConfig;
+        const app = initializeApp(config);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        
+        const appId = typeof __app_id !== 'undefined' && __app_id ? __app_id : 'c_03838e8b77a34d69_App.jsx-61';
+        const GAS_URL = "https://script.google.com/macros/s/AKfycbxLOsQClKBljaqsEFv0tldU_CqOZ9fQfh5Z_bUZAcmdFl7DMJ903FyU52xgMqv8k4Sfkg/exec";
+
+        window.confirmStates = {}; // 用於暫存預覽頁面的勾選狀態（不儲存至雲端）
+
+        window.state = { 
+            events: [], 
+            consumables: [], 
+            staff: ["尚未指派"], 
+            staffLineIds: {}, 
+            lineConfig: {
+                id: "2009334458",
+                secret: "54155d3c062d6c64a1beb4ca9a3054b4",
+                token: "rg70uI5i87HzAp2HeYUzU7DUlRwOB6OIDS9UhhysUTNkvE8mUxvuKlOUtN0kDK7dzcWfjK5wzlraEEXOKUSRIXfUzZXL2Gcqcr6ok4JU2T9gcH9gTXQSCNiFSelMPHskunW1TMzwoesAsL4XyvXHEgdB04t89/1O/w1cDnyilFU=",
+                autoSendTime: "", 
+                lastAutoSentDate: "" 
+            },
+            monthlySalaries: {}, 
+            planners: ["無 / 直客"], 
+            machineTypes: ["蛇腹", "客製", "鏡面", "攝影師即拍即印", "香水機"],
+            consumableItems: ["相紙", "色帶", "裁刀", "其他"], 
+            scheduleOrder: 'lunchFirst' 
+        };
+
+        let currentUser = null;
+        let isProcessingImport = false; 
+
+        // 核心同步邏輯
+        async function syncToCloud() {
+            if (!auth.currentUser) return;
+            const settingsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'global');
+            const eventsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'events_list', 'main');
+            const consumablesDoc = doc(db, 'artifacts', appId, 'public', 'data', 'consumables_list', 'main');
+            try {
+                await Promise.all([
+                    setDoc(settingsDoc, { 
+                        staff: window.state.staff, 
+                        staffLineIds: window.state.staffLineIds,
+                        lineConfig: window.state.lineConfig,
+                        monthlySalaries: window.state.monthlySalaries,
+                        planners: window.state.planners,
+                        machineTypes: window.state.machineTypes,
+                        consumableItems: window.state.consumableItems,
+                        scheduleOrder: window.state.scheduleOrder
+                    }),
+                    setDoc(eventsDoc, { items: window.state.events }),
+                    setDoc(consumablesDoc, { items: window.state.consumables })
+                ]);
+            } catch (e) { 
+                console.error("Sync Error", e); 
+            }
+        }
+        window.syncToCloud = syncToCloud;
+
+        // 匯出指定日期的 "場次名稱&尾款金額" 文字檔
+        window.exportDateDetailsAsText = () => {
+            const filterDate = document.getElementById('filterDate').value;
+            if (!filterDate) {
+                alert("請先在日期欄位選擇一個特定日期。");
+                return;
+            }
+            const targetEvents = window.state.events.filter(e => e.date === filterDate);
+            if (targetEvents.length === 0) {
+                alert(`查無日期為 ${filterDate} 的場次資料。`);
+                return;
+            }
+
+            const lunchEvents = targetEvents.filter(e => e.sessionType === '午宴').sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+            const dinnerEvents = targetEvents.filter(e => e.sessionType === '晚宴').sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+            const otherEvents = targetEvents.filter(e => e.sessionType !== '午宴' && e.sessionType !== '晚宴').sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+
+            let textContent = `${filterDate}\n\n`;
+            
+            if (lunchEvents.length > 0) {
+                textContent += `午宴\n`;
+                lunchEvents.forEach(e => {
+                    textContent += `${e.location || "無地點"} $${Number(e.balance || 0).toLocaleString()}\n`;
+                });
+                textContent += `\n`;
+            }
+            
+            if (dinnerEvents.length > 0) {
+                textContent += `晚宴\n`;
+                dinnerEvents.forEach(e => {
+                    textContent += `${e.location || "無地點"} $${Number(e.balance || 0).toLocaleString()}\n`;
+                });
+                textContent += `\n`;
+            }
+
+            if (otherEvents.length > 0) {
+                textContent += `其他時段\n`;
+                otherEvents.forEach(e => {
+                    textContent += `${e.location || "無地點"} $${Number(e.balance || 0).toLocaleString()}\n`;
+                });
+            }
+
+            const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `${filterDate}_尾款明細.txt`;
+            a.click();
+        };
+
+        // 耗材管理相關函數
+        window.addConsumable = async () => {
+            const date = document.getElementById('conDate').value;
+            const name = document.getElementById('conName').value;
+            const amount = Number(document.getElementById('conAmount').value);
+            const qty = Number(document.getElementById('conQty').value);
+            const editId = document.getElementById('conEditId').value;
+
+            if (!date || !name) return alert("請填寫日期與項目名稱");
+
+            const item = { id: editId || Date.now().toString(), date, name, amount, qty };
+
+            if (editId) {
+                const idx = window.state.consumables.findIndex(c => c.id === editId);
+                if (idx > -1) window.state.consumables[idx] = item;
+            } else {
+                window.state.consumables.push(item);
+            }
+
+            document.getElementById('conEditId').value = '';
+            document.getElementById('conBtn').innerText = '新增紀錄';
+            window.renderConsumables();
+            await syncToCloud();
+        };
+
+        window.editConsumable = (id) => {
+            const item = window.state.consumables.find(c => c.id === id);
+            if (item) {
+                document.getElementById('conDate').value = item.date;
+                document.getElementById('conName').value = item.name;
+                document.getElementById('conAmount').value = item.amount;
+                document.getElementById('conQty').value = item.qty;
+                document.getElementById('conEditId').value = item.id;
+                document.getElementById('conBtn').innerText = '儲存修改';
+            }
+        };
+
+        window.deleteConsumable = async (id) => {
+            if (confirm("確定刪除此耗材紀錄？")) {
+                window.state.consumables = window.state.consumables.filter(c => c.id !== id);
+                window.renderConsumables();
+                await syncToCloud();
+            }
+        };
+
+        // 設定頁面人員/廠商管理
+        window.addStaff = async (type) => {
+            let name, list;
+            if (type === 'staff') {
+                name = document.getElementById('newStaffName').value.trim();
+                list = window.state.staff;
+            } else if (type === 'planner') {
+                name = document.getElementById('newPlannerName').value.trim();
+                list = window.state.planners;
+            } else if (type === 'machine') {
+                name = document.getElementById('newMachineType').value.trim();
+                list = window.state.machineTypes;
+            } else if (type === 'consumable') {
+                name = document.getElementById('newConsumableItem').value.trim();
+                list = window.state.consumableItems;
+            }
+
+            if (!name || list.includes(name)) return;
+            list.push(name);
+            
+            if (type === 'staff') document.getElementById('newStaffName').value = '';
+            else if (type === 'planner') document.getElementById('newPlannerName').value = '';
+            else if (type === 'machine') document.getElementById('newMachineType').value = '';
+            else if (type === 'consumable') document.getElementById('newConsumableItem').value = '';
+
+            window.updateDropdowns();
+            window.renderStaffList();
+            window.renderPlannerList();
+            window.renderMachineTypeList();
+            window.renderConsumableItemList();
+            await syncToCloud();
+        };
+
+        window.removeStaff = async (type, name) => {
+            if (!confirm(`確定移除 ${name}？`)) return;
+            if (type === 'staff') window.state.staff = window.state.staff.filter(n => n !== name);
+            else if (type === 'planner') window.state.planners = window.state.planners.filter(n => n !== name);
+            else if (type === 'machine') window.state.machineTypes = window.state.machineTypes.filter(n => n !== name);
+            else if (type === 'consumable') window.state.consumableItems = window.state.consumableItems.filter(n => n !== name);
+
+            window.updateDropdowns();
+            window.renderStaffList();
+            window.renderPlannerList();
+            window.renderMachineTypeList();
+            window.renderConsumableItemList();
+            await syncToCloud();
+        };
+
+        window.renameStaff = async (oldName, newName) => {
+            newName = newName.trim();
+            if (!newName || oldName === newName) return;
+            
+            const idx = window.state.staff.indexOf(oldName);
+            if (idx > -1) window.state.staff[idx] = newName;
+            
+            if (window.state.staffLineIds[oldName]) {
+                window.state.staffLineIds[newName] = window.state.staffLineIds[oldName];
+                delete window.state.staffLineIds[oldName];
+            }
+
+            window.state.events.forEach(e => {
+                [1,2,3,4].forEach(i => { if(e[`staff${i}Name`] === oldName) e[`staff${i}Name`] = newName; });
+                if(e.deliveryStaff === oldName) e.deliveryStaff = newName;
+                if(e.deliveryHandoverStaff === oldName) e.deliveryHandoverStaff = newName;
+            });
+
+            window.updateDropdowns();
+            window.renderStaffList();
+            await syncToCloud();
+        };
+
+        window.saveMonthlySalaries = async () => {
+            const month = document.getElementById('salaryMonthPicker').value;
+            if (!month) return;
+            document.querySelectorAll('.monthly-base-input').forEach(input => {
+                const name = input.dataset.name;
+                const val = input.value;
+                if (val !== '') window.state.monthlySalaries[`${name}_${month}`] = Number(val);
+            });
+            alert("薪資設定已儲存");
+            await syncToCloud();
+        };
+
+        window.exportToExcel = (type) => {
+            let data = [];
+            const year = new Date().getFullYear();
+            if (type === 'finance') {
+                data = window.state.events.map(e => ({ 日期: e.date, 地點: e.location, 時段: e.sessionType, 營業額: e.totalAmount, 人員薪資: (e.staff1Base||0)+(e.staff2Base||0), 介紹費: e.referralFee, 毛利: (e.totalAmount||0)-(e.referralFee||0) }));
+            } else if (type === 'payroll') {
+                const staff = document.getElementById('payStaff').value;
+                data = window.state.events.filter(e => e.staff1Name === staff || e.staff2Name === staff).map(e => ({ 日期: e.date, 地點: e.location, 薪資: e.staff1Name === staff ? e.staff1Base : e.staff2Base }));
+            }
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Data");
+            XLSX.writeFile(wb, `Export_${type}_${year}.xlsx`);
+        };
+
+        function refreshActiveTabs() {
+            const activeTab = document.querySelector('.tab-content.active');
+            if (!activeTab) return;
+            const tabId = activeTab.id;
+            if (tabId === 'schedule') window.renderSchedule();
+            if (tabId === 'finance') window.renderFinance();
+            if (tabId === 'payroll') window.renderPayroll();
+            if (tabId === 'plannerStats') window.renderPlannerResults();
+            if (tabId === 'sunsun') window.renderSunSunStats();
+            if (tabId === 'stats') window.renderStats();
+            if (tabId === 'consumables') window.renderConsumables();
+        }
+        window.refreshActiveTabs = refreshActiveTabs;
+
+        function showTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                b.classList.remove('bg-white', 'shadow-sm', 'text-pink-600');
+                b.classList.add('text-slate-500');
+            });
+            const target = document.getElementById(tabId);
+            if (target) target.classList.add('active');
+            const btn = document.querySelector(`[data-tab="${tabId}"]`);
+            if(btn){
+                btn.classList.add('bg-white', 'shadow-sm', 'text-pink-600');
+                btn.classList.remove('text-slate-500');
+            }
+            refreshActiveTabs();
+            if(tabId === 'events') window.renderEventList();
+        }
+        window.showTab = showTab;
+
+        window.renderEventList = () => {
+            const container = document.getElementById('eventList');
+            if(!container) return;
+            const filterDate = document.getElementById('filterDate').value;
+            const filterYear = document.getElementById('filterYear').value;
+            const filterMonth = document.getElementById('filterMonth').value;
+            const filterDay = document.getElementById('filterDay').value;
+            const filterSession = document.getElementById('filterSession').value;
+            let list = [...window.state.events].sort((a, b) => {
+                if(a.date !== b.date) return b.date.localeCompare(a.date);
+                return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+            });
+            if (filterDate) { list = list.filter(e => e.date === filterDate); } 
+            else {
+                if (filterYear !== '全部') list = list.filter(e => e.date.startsWith(filterYear));
+                if (filterMonth !== '全部') {
+                    const mStr = filterMonth.toString().padStart(2, '0');
+                    list = list.filter(e => e.date.split('-')[1] === mStr);
+                }
+                if (filterDay !== '全部') list = list.filter(e => e.date.split('-')[2] === filterDay);
+            }
+            if (filterSession !== '全部') list = list.filter(e => e.sessionType === filterSession);
+            const grouped = {};
+            list.forEach(e => { if (!grouped[e.date]) grouped[e.date] = []; grouped[e.date].push(e); });
+            const sortedDates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
+            container.innerHTML = sortedDates.map(date => {
+                const dayEvents = grouped[date];
+                // 排除「婚展」後進行計數
+                const countedEvents = dayEvents.filter(e => e.machineType !== '婚展');
+                const lunchCount = countedEvents.filter(e => e.sessionType === '午宴').length;
+                const dinnerCount = countedEvents.filter(e => e.sessionType === '晚宴').length;
+
+                const lunchEvents = dayEvents.filter(e => e.sessionType === '午宴');
+                const dinnerEvents = dayEvents.filter(e => e.sessionType === '晚宴');
+                const otherEvents = dayEvents.filter(e => e.sessionType !== '午宴' && e.sessionType !== '晚宴');
+                const sortedDayList = [...lunchEvents, ...dinnerEvents, ...otherEvents];
+                return `
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-4">
+                            <div class="bg-yellow-400 px-4 py-2 rounded-xl border border-yellow-500 shadow-sm flex items-center gap-3">
+                                <h3 class="text-sm font-black text-slate-900">${date}</h3>
+                                <div class="flex gap-2">
+                                    <span class="text-[10px] font-black px-2 py-0.5 bg-white/50 text-slate-800 rounded-full border border-yellow-500/30">統計 ${countedEvents.length} 場</span>
+                                    ${lunchCount > 0 ? `<span class="text-[10px] font-black px-2 py-0.5 bg-blue-500 text-white rounded-full">午 ${lunchCount}</span>` : ''}
+                                    ${dinnerCount > 0 ? `<span class="text-[10px] font-black px-2 py-0.5 bg-pink-600 text-white rounded-full">晚 ${dinnerCount}</span>` : ''}
+                                </div>
+                            </div>
+                            <div class="h-px bg-slate-200 flex-1"></div>
+                        </div>
+                        <div class="grid grid-cols-1 gap-4">
+                            ${sortedDayList.map(e => `
+                                <div class="bg-white p-5 rounded-2xl border border-slate-200 custom-shadow hover:border-pink-200 transition">
+                                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                        <div class="flex-1 grid grid-cols-2 md:grid-cols-7 gap-4 items-center text-center md:text-left">
+                                            <div>
+                                                <div class="text-[10px] font-bold text-slate-400 uppercase">時段 ${e.sortOrder ? `<span class="ml-1 bg-slate-200 text-slate-600 px-1 rounded">#${e.sortOrder}</span>` : ''}</div>
+                                                <div class="font-black ${e.sessionType === '午宴' ? 'text-blue-500' : 'text-pink-600'}">${e.sessionType}</div>
+                                            </div>
+                                            <div>
+                                                <div class="text-[10px] font-bold text-slate-400 uppercase">機型</div>
+                                                <div class="font-bold text-slate-700">${e.machineType}</div>
+                                                <div class="text-[10px] font-black text-pink-500">${e.machineId || '-'}</div>
+                                            </div>
+                                            <div class="md:col-span-2 text-left">
+                                                <div class="text-[10px] font-bold text-slate-400 uppercase">地點 / 新人</div>
+                                                <div class="font-bold text-slate-700 truncate" title="${e.location || '-'}">${e.location || '-'}</div>
+                                                <div class="text-xs text-slate-400">${e.clientName || '未填寫'} / ${e.sessionType}</div>
+                                            </div>
+                                            <div><div class="text-[10px] font-bold text-slate-400 uppercase">訂單總額</div><div class="font-bold text-slate-700">NT$ ${Number(e.totalAmount || 0).toLocaleString()}</div></div>
+                                            <div><div class="text-[10px] font-bold text-slate-400 uppercase">尾款金額</div><div class="font-bold text-emerald-600">NT$ ${Number(e.balance || 0).toLocaleString()}</div></div>
+                                            <div><div class="text-[10px] font-bold text-slate-400 uppercase">工作人員</div><div class="text-xs font-medium text-slate-500 truncate">${[e.staff1Name, e.staff2Name, e.staff3Name, e.staff4Name].filter(n => n && n !== "尚未指派").join(' / ')} ${e.isSunSun ? '(孫)' : ''} ${e.venueMap ? '<span class="ml-1 text-indigo-500" title="已有場地圖">🖼️</span>' : ''}</div></div>
+                                        </div>
+                                        <div class="flex gap-2 justify-center md:justify-end">
+                                            <button onclick="window.openEventModal('${e.id}')" class="p-2 text-slate-400 hover:text-pink-600 transition">✏️</button>
+                                            <button onclick="window.deleteEvent('${e.id}')" class="p-2 text-slate-400 hover:text-red-600 transition">🗑️</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            if (sortedDates.length === 0) container.innerHTML = `<div class="text-center py-20 text-slate-400 font-bold">查無場次資料</div>`;
+        };
+
+        function startSync() {
+            if (!auth.currentUser) return;
+            const settingsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'global');
+            const eventsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'events_list', 'main');
+            const consumablesDoc = doc(db, 'artifacts', appId, 'public', 'data', 'consumables_list', 'main');
+
+            const handleSnapError = (error) => {
+                console.error("Snapshot error:", error);
+                const statusEl = document.getElementById('authStatus');
+                if (error.code === 'permission-denied') {
+                    statusEl.innerText = "權限不足：請檢查 Firebase 設定";
+                    statusEl.classList.add('text-red-500');
+                }
+            };
+
+            onSnapshot(settingsDoc, (snap) => {
+                if (isProcessingImport || !auth.currentUser) return;
+                if (snap.exists()) {
+                    const data = snap.data();
+                    let rawStaff = data.staff || ["尚未指派"];
+                    window.state.staff = rawStaff.map(s => typeof s === 'string' ? s : s.name);
+                    window.state.staffLineIds = data.staffLineIds || {};
+                    window.state.lineConfig = data.lineConfig || window.state.lineConfig;
+                    window.state.monthlySalaries = data.monthlySalaries || {};
+                    window.state.planners = data.planners || ["無 / 直客"];
+                    window.state.machineTypes = data.machineTypes || ["蛇腹", "客製", "鏡面", "攝影師即拍即印", "香水機"];
+                    window.state.consumableItems = data.consumableItems || ["相紙", "色帶", "裁刀", "其他"];
+                    window.state.scheduleOrder = data.scheduleOrder || 'lunchFirst';
+                    
+                    const lToken = document.getElementById('lineTokenInput');
+                    const lCid = document.getElementById('lineChannelId');
+                    const lSec = document.getElementById('lineSecret');
+                    const lAutoTime = document.getElementById('lineAutoTime');
+                    const lastSentEl = document.getElementById('lastSentDisplay');
+
+                    if(lToken) lToken.value = window.state.lineConfig.token || "";
+                    if(lCid) lCid.value = window.state.lineConfig.id || "";
+                    if(lSec) lSec.value = window.state.lineConfig.secret || "";
+                    if(lAutoTime) lAutoTime.value = window.state.lineConfig.autoSendTime || "";
+                    if(lastSentEl) lastSentEl.innerText = `雲端最後發送紀錄：${window.state.lineConfig.lastAutoSentDate || "尚無發送紀錄"}`;
+
+                    if(document.getElementById('scheduleOrderSelect')) document.getElementById('scheduleOrderSelect').value = window.state.scheduleOrder;
+
+                    window.updateDropdowns();
+                    window.renderStaffList();
+                    window.renderPlannerList();
+                    window.renderMachineTypeList();
+                    window.renderConsumableItemList();
+                    window.renderMonthlySalaryInputs();
+                }
+            }, handleSnapError);
+
+            onSnapshot(eventsDoc, (snap) => {
+                if (isProcessingImport || !auth.currentUser) return;
+                if (snap.exists()) {
+                    window.state.events = snap.data().items || [];
+                    window.renderEventList();
+                    refreshActiveTabs();
+                } else {
+                    window.state.events = [];
+                    window.renderEventList();
+                }
+            }, handleSnapError);
+
+            onSnapshot(consumablesDoc, (snap) => {
+                if (isProcessingImport || !auth.currentUser) return;
+                if (snap.exists()) {
+                    window.state.consumables = snap.data().items || [];
+                    window.renderConsumables();
+                } else {
+                    window.state.consumables = [];
+                    window.renderConsumables();
+                }
+            }, handleSnapError);
+            
+            window.initYearOptions();
+            const now = new Date();
+            const yearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            if(document.getElementById('salaryMonthPicker')) document.getElementById('salaryMonthPicker').value = yearMonth;
+            window.initEventSpecificFilters();
+            showTab('events');
+        }
+        window.startSync = startSync;
+
+        async function initApp() {
+            const statusEl = document.getElementById('authStatus');
+            try {
+                const signInWithRetry = async (fn, retries = 3, delay = 1000) => {
+                    for (let i = 0; i < retries; i++) {
+                        try {
+                            return await fn();
+                        } catch (err) {
+                            if (i === retries - 1) throw err;
+                            await new Promise(res => setTimeout(res, delay));
+                        }
+                    }
+                };
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUser = user;
+                        statusEl.innerText = `已連線 (${user.uid.slice(0,6)})`;
+                        statusEl.classList.remove('text-slate-400', 'text-red-500');
+                        statusEl.classList.add('text-emerald-500');
+                        startSync();
+                    }
+                });
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    try {
+                        await signInWithRetry(() => signInWithCustomToken(auth, __initial_auth_token));
+                    } catch (tokenErr) {
+                        await signInWithRetry(() => signInAnonymously(auth));
+                    }
+                } else {
+                    if (!config.apiKey && location.protocol === 'file:') {
+                        throw new Error("LocalMode");
+                    }
+                    await signInWithRetry(() => signInAnonymously(auth));
+                }
+
+                setTimeout(() => {
+                    if (!currentUser && statusEl.innerText === "連線中...") {
+                        switchToLocalMode("本地模式 (離線運作)");
+                    }
+                }, 3000);
+
+            } catch (error) {
+                console.error("Firebase init error", error);
+                switchToLocalMode(error.message === "LocalMode" ? "本地模式 (無 API Key)" : "本地模式 (連線失敗)");
+            }
+        }
+
+        function switchToLocalMode(msg) {
+            const statusEl = document.getElementById('authStatus');
+            statusEl.innerText = msg;
+            statusEl.classList.replace('text-slate-400', 'text-amber-500');
+            window.renderEventList();
+        }
+
+        window.saveData = syncToCloud; 
+
+        window.saveLineConfig = () => {
+            window.state.lineConfig.token = document.getElementById('lineTokenInput').value;
+            window.state.lineConfig.id = document.getElementById('lineChannelId').value;
+            window.state.lineConfig.secret = document.getElementById('lineSecret').value;
+            window.state.lineConfig.autoSendTime = document.getElementById('lineAutoTime').value;
+            syncToCloud();
+        };
+
+        window.saveStaffLineId = (name, val) => {
+            window.state.staffLineIds[name] = val.trim();
+            syncToCloud();
+        };
+
+        window.updateScheduleOrder = async (val) => {
+            window.state.scheduleOrder = val;
+            window.renderSchedule();
+            await syncToCloud();
+        };
+
+        window.testLineToken = async () => {
+            const token = document.getElementById('lineTokenInput').value;
+            if(!token) { alert("請先填入 Token"); return; }
+            try {
+                const response = await fetch(`${GAS_URL}?action=testToken&token=${encodeURIComponent(token)}`);
+                const result = await response.json();
+                if(result.success) {
+                    alert(`連線成功！Bot 名稱：${result.displayName}`);
+                } else {
+                    alert(`連線失敗：${result.msg || "Token 無效或網路異常"}`);
+                }
+            } catch (e) {
+                console.error("Test Error:", e);
+                alert("測試連線發生技術錯誤，請確認 GAS 腳本已更新佈署。");
+            }
+        };
+
+        window.sendIndividualPayrollToLine = async (staff, year, month) => {
+            const lineId = window.state.staffLineIds[staff];
+            if (!lineId) {
+                alert(`尚未設定 [${staff}] 的 LINE ID，無法發送！`);
+                return;
+            }
+            const btn = document.getElementById('sendPayrollBtn');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = "<span>⏳ 薪資明細發送中...</span>";
+            btn.disabled = true;
+            try {
+                let filtered = window.state.events.filter(e => e.date.startsWith(year) && !e.isSunSun); 
+                if (month && month !== '全部') filtered = filtered.filter(e => e.date.split('-')[1] === month.toString().padStart(2, '0'));
+                const personalEvents = filtered.filter(e => e.staff1Name === staff || e.staff2Name === staff || e.staff3Name === staff || e.staff4Name === staff || e.deliveryStaff === staff);
+                if (personalEvents.length === 0) { alert("查與薪資紀錄可發送。"); return; }
+                let sums = { b: 0, a: 0, bo: 0, p: 0, f: 0, o: 0 };
+                let eventListStr = "";
+                personalEvents.sort((a,b) => {
+                    if (a.date !== b.date) return a.date.localeCompare(b.date);
+                    const order = { "午宴": 1, "晚宴": 2 };
+                    return (order[a.sessionType] || 3) - (order[b.sessionType] || 3);
+                }).forEach(e => {
+                    let d = { b: 0, a: 0, bo: 0, p: 0, f: 0, o: 0 };
+                    [1,2,3,4].forEach(i => { if(e[`staff${i}Name`] === staff) d = { b: e[`staff${i}Base`]||0, a: e[`staff${i}Adj`]||0, bo: e[`staff${i}Bonus`]||0, p: e[`staff${i}Penalty`]||0, f: e[`staff${i}FullAttendance`]||0, o: e[`staff${i}OtherAmount`]||0 }; });
+                    if (e.deliveryStaff === staff) d.b += (e.deliveryBase || 0);
+                    sums.b += d.b; sums.a += d.a; sums.bo += d.bo; sums.p += d.p; sums.f += d.f; sums.o += d.o;
+                    const sub = d.b + d.a + d.bo - d.p + d.f + d.o;
+                    eventListStr += `📅 ${e.date} (${e.sessionType})\n📍 ${e.location}\n[底:${d.b.toLocaleString()} 津:${d.a.toLocaleString()} 獎:${d.bo.toLocaleString()} 罰:${d.p.toLocaleString()} 其:${d.o.toLocaleString()}]\n💰 當日小計：NT$ ${sub.toLocaleString()}\n---\n`;
+                });
+                const grandTotal = sums.b + sums.a + sums.bo - sums.p + sums.f + sums.o;
+                const monthDisplay = month === '全部' ? '全年' : `${month}月`;
+                const finalMsg = `❤ ${staff} 您好，這是您 ${year}年 ${monthDisplay} 的薪資結算明細：\n\n【場次明細與每日細項】\n${eventListStr}\n【各項統計總計】\n底薪合計: ${sums.b.toLocaleString()}\n津貼合計: ${sums.a.toLocaleString()}\n獎金合計: ${sums.bo.toLocaleString()}\n罰款合計: -${sums.p.toLocaleString()}\n進度/其他: ${sums.o.toLocaleString()}\n------------------\n🌟 實領總薪資：NT$ ${grandTotal.toLocaleString()}`;
+                const response = await fetch(`${GAS_URL}?action=sendCustomMessage&to=${lineId}&msg=${encodeURIComponent(finalMsg)}`);
+                const result = await response.json();
+                if (result.success) { alert(`薪資明細已成功發送至 ${staff} 的 LINE！`); } else { alert(`發送失敗：${result.msg || "未知錯誤"}`); }
+            } catch (error) { console.error("發送薪資錯誤:", error); alert("發送過程中發生錯誤，請檢查網路或 GAS。"); } finally { btn.innerHTML = originalText; btn.disabled = false; }
+        };
+
+        window.sendTomorrowSchedule = async () => {
+            const targetDateStr = document.getElementById('manualNotifyDate').value;
+            if (!targetDateStr) { alert("請先選擇要發送班表的日期！"); return; }
+            const btn = document.getElementById('sendLineBtn');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = "<span>⏳ 發送中...</span>";
+            btn.disabled = true;
+            try {
+                const targetEvents = window.state.events.filter(e => e.date === targetDateStr);
+                const venueMapsPayload = targetEvents.filter(e => e.venueMap).map(e => ({
+                    id: e.id,
+                    location: e.location,
+                    image: e.venueMap
+                }));
+
+                const response = await fetch(`${GAS_URL}?action=manualSend&date=${targetDateStr}`, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    body: JSON.stringify({ venueMaps: venueMapsPayload })
+                });
+
+                const getResponse = await fetch(`${GAS_URL}?action=manualSend&date=${targetDateStr}`);
+                const result = await getResponse.json();
+                
+                if (result.success) {
+                    const logMsg = result.log && result.log.length > 0 ? result.log.join('\n') : "無人員需通知";
+                    alert(`發送成功！\n日期：${targetDateStr}\n\n詳細紀錄：\n${logMsg}`);
+                } else { alert(`發送失敗：${result.msg || "未知錯誤"}`); }
+            } catch (error) { console.error("GAS 發送錯誤:", error); alert("發送過程中發生錯誤，請檢查網路連線或 GAS 佈署狀態。"); } finally { btn.innerHTML = originalText; btn.disabled = false; }
+        };
+
+        let draggedId = null;
+        window.handleDragStart = (e, id) => { draggedId = id; e.currentTarget.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; };
+        window.handleDragEnd = (e) => { e.currentTarget.classList.remove('dragging'); };
+        window.handleDragOver = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
+        window.handleDrop = async (e, targetId) => {
+            e.preventDefault();
+            if (draggedId === targetId || !draggedId) return;
+            const events = window.state.events;
+            const draggedEv = events.find(ev => ev.id === draggedId);
+            const targetEv = events.find(ev => ev.id === targetId);
+            if (!draggedEv || !targetEv || draggedEv.date !== targetEv.date || draggedEv.sessionType !== targetEv.sessionType) return;
+            const siblings = events.filter(ev => ev.date === targetEv.date && ev.sessionType === targetEv.sessionType).sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+            const sDraggedIdx = siblings.findIndex(ev => ev.id === draggedId);
+            const sTargetIdx = siblings.findIndex(ev => ev.id === targetId);
+            siblings.splice(sDraggedIdx, 1);
+            siblings.splice(sTargetIdx, 0, draggedEv);
+            siblings.forEach((ev, index) => { ev.sortOrder = index; });
+            window.renderSchedule();
+            await syncToCloud();
+            draggedId = null;
+        };
+
+        window.renderSchedule = () => {
+            const startDate = document.getElementById('scheduleStartDate').value;
+            const endDate = document.getElementById('scheduleEndDate').value;
+            const year = document.getElementById('scheduleYear').value;
+            const month = document.getElementById('scheduleMonth').value;
+            const orderType = window.state.scheduleOrder || 'lunchFirst';
+            const container = document.getElementById('scheduleContainer');
+            if(!container) return;
+            let filtered = [...window.state.events];
+            if (startDate || endDate) {
+                if (startDate) filtered = filtered.filter(e => e.date >= startDate);
+                if (endDate) filtered = filtered.filter(e => e.date <= endDate);
+            } else {
+                filtered = filtered.filter(e => e.date.startsWith(year));
+                if (month !== '全部') filtered = filtered.filter(e => e.date.split('-')[1] === month);
+            }
+            filtered.sort((a, b) => { if (a.date !== b.date) return a.date.localeCompare(b.date); return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0); });
+            const lunchList = filtered.filter(e => e.sessionType === '午宴');
+            const dinnerList = filtered.filter(e => e.sessionType === '晚宴');
+            const otherList = filtered.filter(e => e.sessionType !== '午宴' && e.sessionType !== '晚宴');
+            const renderRow = (title, list, borderColorClass, titleColorClass) => {
+                if (list.length === 0) return '';
+                return `
+                    <div class="mb-8">
+                        <div class="flex items-center gap-3 mb-4"><div class="h-6 w-1.5 ${titleColorClass} rounded-full"></div><h3 class="text-base font-black text-slate-800">${title} (${list.length})</h3></div>
+                        <div class="grid grid-cols-2 md:grid-cols-5 lg:grid-cols-10 gap-3 overflow-x-auto pb-4">
+                            ${list.map(e => {
+                                const detailTags = [
+                                    { key: 'isPlannerEvent', label: '婚顧場', color: 'bg-blue-100 text-blue-600' },
+                                    { key: 'hasTV', label: '電視機', color: 'bg-slate-100 text-slate-600' },
+                                    { key: 'hasPhone', label: '電話機', color: 'bg-slate-100 text-slate-600' },
+                                    { key: 'needsCutter', label: '裁刀', color: 'bg-orange-100 text-orange-600' },
+                                    { key: 'enableQRCode', label: 'QRCODE', color: 'bg-emerald-100 text-emerald-600' },
+                                    { key: 'enableGIF', label: 'GIF', color: 'bg-purple-100 text-purple-600' },
+                                    { key: 'enableBWFilter', label: '黑白濾鏡', color: 'bg-slate-200 text-slate-700' }
+                                ].filter(item => e[item.key]).map(item => `<span class="px-1 ${item.color} text-[8px] rounded font-bold">${item.label}</span>`).join('');
+                                return `
+                                    <div class="schedule-card draggable-item ${e.sessionType === '午宴' ? 'lunch' : 'dinner'} p-3 rounded-xl border custom-shadow flex flex-col min-w-[180px] hover:border-pink-300 transition cursor-pointer" 
+                                         style="${e.cardBgColor ? `background-color: ${e.cardBgColor} !important;` : ''}" draggable="true"
+                                         ondragstart="window.handleDragStart(event, '${e.id}')" ondragend="window.handleDragEnd(event)" ondragover="window.handleDragOver(event)" ondrop="window.handleDrop(event, '${e.id}')" onclick="window.openEventModal('${e.id}')">
+                                        <div class="flex justify-between items-start">
+                                            <div class="flex items-center gap-1.5">
+                                                <input type="checkbox" ${window.confirmStates[e.id] ? 'checked' : ''} onchange="window.confirmStates['${e.id}'] = this.checked;" onclick="event.stopPropagation()" class="w-3.5 h-3.5 accent-pink-600 rounded cursor-pointer border-slate-300 shadow-sm">
+                                                <div class="text-[10px] font-black text-slate-400 mb-1">${e.date.split('-').slice(1).join('/')}</div>
+                                            </div>
+                                            ${e.sortOrder ? `<div class="bg-pink-500 text-white text-[8px] px-1 rounded">#${e.sortOrder}</div>` : ''}
+                                        </div>
+                                        <div class="text-xs font-black text-slate-900 truncate" title="${e.location}">${e.location || '未填地點'} ${e.venueMap ? '🖼️' : ''}</div>
+                                        <div class="text-[10px] font-bold text-slate-500 truncate">機型: ${e.machineType}</div>
+                                        <div class="text-[9px] font-black text-pink-500 truncate mb-2">編號: ${e.machineId || '-'}</div>
+                                        <div class="bg-white/50 p-2 rounded-lg space-y-1 mb-2">
+                                            <div class="text-[10px] font-black text-slate-700">廳別: ${e.floor || '-'}</div>
+                                            <div class="text-[10px] font-bold text-slate-600">新人: ${e.clientName || '未填'}</div>
+                                            <div class="text-[10px] font-black text-emerald-600">尾款: NT$ ${Number(e.balance || 0).toLocaleString()}</div>
+                                            <div class="pt-1 mt-1 border-t border-slate-100/50 space-y-0.5">
+                                                <div class="text-[9px] font-bold text-orange-600">🕒 抵達: ${e.arrivalTime || '-'}</div>
+                                                <div class="text-[9px] font-bold text-blue-600">⏳ 服務: ${e.serviceTime || '-'}</div>
+                                            </div>
+                                            <div class="flex flex-wrap gap-1 mt-1 pt-1">${detailTags}${e.tableCardCount > 0 ? `<span class="px-1 bg-blue-50 text-blue-500 text-[8px] rounded font-bold">桌卡 ${e.tableCardCount}</span>` : ''}</div>
+                                        </div>
+                                        ${e.deliveryStaff && e.deliveryStaff !== "尚未指派" ? `<div class="bg-pink-50/50 border border-pink-100 p-2 rounded-lg mb-2 space-y-1"><div class="text-[9px] font-black text-pink-600">🚚 運送: ${e.deliveryStaff}</div>${e.deliveryLoadInfo ? `<div class="text-[8px] text-slate-500 leading-tight">📤 ${e.deliveryLoadInfo}</div>` : ''}${e.deliveryDestInfo ? `<div class="text-[8px] text-slate-500 leading-tight">📍 ${e.deliveryDestInfo}</div>` : ''}${e.deliveryStrikeInfo ? `<div class="text-[8px] text-slate-500 leading-tight">🔙 ${e.deliveryStrikeInfo}</div>` : ''}${e.deliveryHandoverStaff && e.deliveryHandoverStaff !== "尚未指派" ? `<div class="text-[8px] font-bold text-blue-600 border-t border-pink-100 pt-1 mt-1">🤝 交接: ${e.deliveryHandoverStaff}</div>` : ''}</div>` : ''}
+                                        <div class="mt-auto pt-2 border-t border-slate-100 space-y-1">${[e.staff1Name, e.staff2Name, e.staff3Name, e.staff4Name].filter(name => name && name !== "尚未指派").map(name => `<div class="text-[10px] font-bold text-slate-500">👤 ${name}</div>`).join('') || '<div class="text-[9px] text-slate-300 italic">無人員</div>'}</div>
+                                        ${e.eventNotes ? `<div class="mt-2 text-[9px] text-orange-600 font-medium italic border-t border-dashed border-orange-100 pt-1 line-clamp-2" title="${e.eventNotes}">📝 ${e.eventNotes}</div>` : ''}
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                `;
+            };
+            if (filtered.length === 0) { container.innerHTML = `<div class="py-20 text-center text-slate-400 font-bold">該條件下尚無排班紀錄</div>`; return; }
+            const lunchRow = renderRow('午宴場次', lunchList, 'border-blue-500', 'bg-blue-500');
+            const dinnerRow = renderRow('晚宴場次', dinnerList, 'border-red-500', 'bg-red-500');
+            const otherRow = renderRow('其他時段', otherList, 'border-slate-400', 'bg-slate-400');
+            if (orderType === 'dinnerFirst') { container.innerHTML = dinnerRow + lunchRow + otherRow; } else { container.innerHTML = lunchRow + dinnerRow + otherRow; }
+        };
+
+        window.renderFinance = () => {
+            const year = document.getElementById('financeYear').value, month = document.getElementById('financeMonth').value, container = document.getElementById('financeTable'), summary = document.getElementById('financeSummary'); if(!container || !summary) return;
+            let baseFiltered = window.state.events.filter(e => e.date.startsWith(year));
+            if (month !== '全部') { const mStr = month.toString().padStart(2, '0'); baseFiltered = baseFiltered.filter(e => e.date.split('-')[1] === mStr); }
+            // 排除「婚展」場次不列入一般場次統計
+            const regularEvents = baseFiltered.filter(e => !e.isSunSun && e.machineType !== '婚展');
+            const sunsunEvents = baseFiltered.filter(e => e.isSunSun);
+            const filteredConsumables = window.state.consumables.filter(c => c.date.startsWith(year) && (month === '全部' || c.date.split('-')[1] === month.toString().padStart(2, '0')));
+            const totalIncome = regularEvents.reduce((sum, e) => sum + (e.totalAmount || 0), 0);
+            const totalConsumablesCost = filteredConsumables.reduce((sum, c) => sum + c.amount, 0);
+            let totalStaffSalary = 0, totalReferralFees = 0, totalTaxAmount = 0, totalFreightAmount = 0;
+            regularEvents.forEach(e => {
+                const cost = (e.staff1Base||0) + (e.staff1Adj||0) + (e.staff1Bonus||0) - (e.staff1Penalty||0) + (e.staff1FullAttendance||0) + (e.staff1OtherAmount||0) + (e.staff2Base||0) + (e.staff2Adj||0) + (e.staff2Bonus||0) - (e.staff2Penalty||0) + (e.staff2FullAttendance||0) + (e.staff2OtherAmount||0) + (e.staff3Base||0) + (e.staff3Adj||0) + (e.staff3Bonus||0) - (e.staff3Penalty||0) + (e.staff3FullAttendance||0) + (e.staff3OtherAmount||0) + (e.staff4Base||0) + (e.staff4Adj||0) + (e.staff4Bonus||0) - (e.staff4Penalty||0) + (e.staff4FullAttendance||0) + (e.staff4OtherAmount||0) + (e.deliveryBase || 0);
+                totalStaffSalary += cost; totalReferralFees += (e.referralFee || 0); totalTaxAmount += (e.taxAmount || 0); totalFreightAmount += (e.freightFee || 0);
+            });
+            const totalRegularCost = totalStaffSalary + totalReferralFees + totalTaxAmount + totalFreightAmount + totalConsumablesCost;
+            let sunsunTotalExpense = 0;
+            sunsunEvents.forEach(e => { const cost = (e.staff1Base||0) + (e.staff1Adj||0) + (e.staff1Bonus||0) - (e.staff1Penalty||0) + (e.staff1FullAttendance||0) + (e.staff1OtherAmount||0) + (e.staff2Base||0) + (e.staff2Adj||0) + (e.staff2Bonus||0) - (e.staff2Penalty||0) + (e.staff2FullAttendance||0) + (e.staff2OtherAmount||0) + (e.staff3Base||0) + (e.staff3Adj||0) + (e.staff3Bonus||0) - (e.staff3Penalty||0) + (e.staff3FullAttendance||0) + (e.staff3OtherAmount||0) + (e.staff4Base||0) + (e.staff4Adj||0) + (e.staff4Bonus||0) - (e.staff4Penalty||0) + (e.staff4FullAttendance||0) + (e.staff4OtherAmount||0) + (e.deliveryBase || 0); sunsunTotalExpense += cost; });
+            summary.innerHTML = `<div class="bg-white p-4 rounded-xl border border-slate-200 custom-shadow"><div class="text-[10px] font-bold text-slate-400 mb-1 uppercase">總場次 (一般)</div><div class="text-xl font-black text-blue-600">${regularEvents.length} 場</div></div><div class="bg-white p-4 rounded-xl border border-slate-200 custom-shadow"><div class="text-[10px] font-bold text-slate-400 mb-1 uppercase">總營業額 (一般)</div><div class="text-xl font-black text-pink-600">NT$ ${totalIncome.toLocaleString()}</div></div><div class="bg-white p-4 rounded-xl border border-slate-200 custom-shadow"><div class="text-[10px] font-bold text-slate-400 mb-1 uppercase">預估利潤 (一般)</div><div class="text-xl font-black text-emerald-600">NT$ ${(totalIncome - totalRegularCost).toLocaleString()}</div></div><div class="bg-white p-4 rounded-xl border border-amber-200 bg-amber-50/30 custom-shadow"><div class="text-[10px] font-bold text-amber-500 mb-1 uppercase">孫孫場次</div><div class="text-xl font-black text-amber-600">${sunsunEvents.length} 場</div></div><div class="bg-white p-4 rounded-xl border border-amber-200 bg-amber-50/30 custom-shadow"><div class="text-[10px] font-bold text-amber-500 mb-1 uppercase">孫孫總支出</div><div class="text-xl font-black text-amber-600">NT$ ${sunsunTotalExpense.toLocaleString()}</div></div>`;
+            container.innerHTML = `<div class="p-4 bg-slate-50 border-b border-slate-200 font-bold text-slate-700">📋 一般場次財務明細</div><table class="w-full text-left text-sm mb-8"><thead class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold"><tr><th class="p-4">日期</th><th class="p-4">地點</th><th class="p-4">時段</th><th class="p-4">營業額</th><th class="p-4">人員薪資</th><th class="p-4">介紹費</th><th class="p-4">貨運</th><th class="p-4">稅額</th><th class="p-4">毛利</th></tr></thead><tbody class="divide-y divide-slate-100">${regularEvents.sort((a,b)=>a.date.localeCompare(b.date)).map(e => { const costStaff = (e.staff1Base||0) + (e.staff1Adj||0) + (e.staff1Bonus||0) - (e.staff1Penalty||0) + (e.staff1FullAttendance||0) + (e.staff1OtherAmount||0) + (e.staff2Base||0) + (e.staff2Adj||0) + (e.staff2Bonus||0) - (e.staff2Penalty||0) + (e.staff2FullAttendance||0) + (e.staff2OtherAmount||0) + (e.staff3Base||0) + (e.staff3Adj||0) + (e.staff3Bonus||0) - (e.staff3Penalty||0) + (e.staff3FullAttendance||0) + (e.staff3OtherAmount||0) + (e.staff4Base||0) + (e.staff4Adj||0) + (e.staff4Bonus||0) - (e.staff4Penalty||0) + (e.staff4FullAttendance||0) + (e.staff4OtherAmount||0) + (e.deliveryBase || 0); const actualExpenses = costStaff + (e.referralFee || 0) + (e.taxAmount || 0) + (e.freightFee || 0); const profit = (e.totalAmount || 0) - actualExpenses; return `<tr><td class="p-4 font-bold">${e.date}</td><td class="p-4">${e.location || '-'}</td><td class="p-4">${e.sessionType}</td><td class="p-4 font-bold text-pink-600">${(e.totalAmount || 0).toLocaleString()}</td><td class="p-4 text-slate-400">${costStaff.toLocaleString()}</td><td class="p-4 text-orange-400">${(e.referralFee || 0).toLocaleString()}</td><td class="p-4 text-blue-400">${((e.freightFee || 0)).toLocaleString()}</td><td class="p-4 text-slate-400">${((e.taxAmount || 0)).toLocaleString()}</td><td class="p-4 font-bold text-emerald-600">${profit.toLocaleString()}</td></tr>`; }).join('') || '<tr><td colspan="9" class="p-8 text-center text-slate-400">尚無一般場次資料</td></tr>'}</tbody></table>`;
+        };
+
+        window.renderPayroll = () => {
+            const year = document.getElementById('payYear').value, month = document.getElementById('payMonth').value, staff = document.getElementById('payStaff').value, container = document.getElementById('payrollContainer'); if(!container) return;
+            let filtered = window.state.events.filter(e => e.date.startsWith(year) && !e.isSunSun); 
+            if (month && month !== '全部') filtered = filtered.filter(e => e.date.split('-')[1] === month.toString().padStart(2, '0'));
+            if (staff === "全部") {
+                let allEntries = []; let staffSummaries = {};
+                filtered.forEach(e => { [1, 2, 3, 4].forEach(i => { const name = e[`staff${i}Name`]; if (name && name !== "尚未指派") { const sub = (e[`staff${i}Base`]||0) + (e[`staff${i}Adj`]||0) + (e[`staff${i}Bonus`]||0) - (e[`staff${i}Penalty`]||0) + (e[`staff${i}FullAttendance`]||0) + (e[`staff${i}OtherAmount`]||0); allEntries.push({ name, date: e.date, session: e.sessionType, location: e.location, sub }); staffSummaries[name] = (staffSummaries[name] || 0) + sub; } }); if (e.deliveryStaff && e.deliveryStaff !== "尚未指派") { const sub = e.deliveryBase || 0; allEntries.push({ name: e.deliveryStaff, date: e.date, session: e.sessionType, location: e.location + " (運送)", sub }); staffSummaries[e.deliveryStaff] = (staffSummaries[e.deliveryStaff] || 0) + sub; } });
+                const sortedNames = Object.keys(staffSummaries).sort(); const totalExpense = Object.values(staffSummaries).reduce((a, b) => a + b, 0);
+                container.innerHTML = `<div class="p-6 bg-emerald-50 border-b border-emerald-100 flex justify-between items-center"><div class="font-bold text-emerald-700">全體人員薪資總結 (${sortedNames.length} 人)</div><div class="text-2xl font-black text-emerald-600">總支出：NT$ ${totalExpense.toLocaleString()}</div></div><div class="grid grid-cols-2 md:grid-cols-4 gap-4 p-6 bg-slate-50/50">${sortedNames.map(name => `<div class="bg-white p-4 rounded-xl border border-emerald-100 shadow-sm"><div class="text-[10px] font-bold text-slate-400 uppercase">${name}</div><div class="text-lg font-black text-emerald-600">NT$ ${staffSummaries[name].toLocaleString()}</div></div>`).join('')}</div><div class="overflow-x-auto"><table class="w-full text-left text-sm min-w-[1000px]"><thead class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold"><tr><th class="p-4">人員</th><th class="p-4">日期</th><th class="p-4">時段</th><th class="p-4">地點</th><th class="p-4 text-right">小計</th></tr></thead><tbody class="divide-y divide-slate-100">${allEntries.sort((a,b) => a.date.localeCompare(b.date)).map(e => `<tr><td class="p-4 font-black text-emerald-600">${e.name}</td><td class="p-4">${e.date}</td><td class="p-4">${e.session}</td><td class="p-4">${e.location}</td><td class="p-4 font-bold text-right">NT$ ${e.sub.toLocaleString()}</td></tr>`).join('') || '<tr><td colspan="5" class="p-12 text-center text-slate-400">尚無薪資紀錄</td></tr>'}</tbody></table></div>`;
+            } else {
+                const personalEvents = filtered.filter(e => e.staff1Name === staff || e.staff2Name === staff || e.staff3Name === staff || e.staff4Name === staff || e.deliveryStaff === staff);
+                let sums = { b: 0, a: 0, bo: 0, p: 0, f: 0, o: 0 };
+                const rowsHtml = personalEvents.sort((a,b) => a.date.localeCompare(b.date)).map(e => { let d = { b: 0, a: 0, bo: 0, p: 0, f: 0, o: 0, or: '' }; [1,2,3,4].forEach(i => { if(e[`staff${i}Name`] === staff) d = { b: e[`staff${i}Base`]||0, a: e[`staff${i}Adj`]||0, bo: e[`staff${i}Bonus`]||0, p: e[`staff${i}Penalty`]||0, f: e[`staff${i}FullAttendance`]||0, o: e[`staff${i}OtherAmount`]||0, or: e[`staff${i}OtherRemark`]||'' }; }); if (e.deliveryStaff === staff) d.b += (e.deliveryBase || 0); sums.b += d.b; sums.a += d.a; sums.bo += d.bo; sums.p += d.p; sums.f += d.f; sums.o += d.o; const sub = d.b + d.a + d.bo - d.p + d.f + d.o; return `<tr><td class="p-4"><button onclick="window.openEventModal('${e.id}', 'payroll')" class="text-blue-600 hover:text-blue-800 font-bold hover:underline text-left">${e.date} ✏️</button></td><td class="p-4 font-black text-pink-600">${e.sessionType}</td><td class="p-4">${e.location || '-'} ${e.deliveryStaff === staff ? '<span class="text-[8px] bg-pink-100 text-pink-600 px-1 rounded">含運送</span>' : ''}</td><td class="p-4">${d.b.toLocaleString()}</td><td class="p-4">${d.a.toLocaleString()}</td><td class="p-4 text-emerald-600">${d.bo.toLocaleString()}</td><td class="p-4 text-red-500">${d.p.toLocaleString()}</td><td class="p-4 text-blue-600 font-bold">${d.f.toLocaleString()}</td><td class="p-4 text-slate-500 font-bold">${d.o.toLocaleString()}</td><td class="p-4 text-[10px] text-slate-400 max-w-[150px] truncate" title="${d.or || ''}">${d.or || '-'}</td><td class="p-4 font-bold">NT$ ${sub.toLocaleString()}</td></tr>`; }).join('');
+                const grandTotal = sums.b + sums.a + sums.bo - sums.p + sums.f + sums.o;
+                container.innerHTML = `<div class="p-6 bg-emerald-50 border-b border-emerald-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4"><div class="flex flex-col"><div class="font-bold text-emerald-700">結算人員：${staff} (${personalEvents.length} 場)</div><button id="sendPayrollBtn" onclick="window.sendIndividualPayrollToLine('${staff}', '${year}', '${month}')" class="mt-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-md transition flex items-center gap-2"><span>📢 發送薪資明細至 LINE</span></button></div><div class="text-2xl font-black text-emerald-600">實領薪資：NT$ ${grandTotal.toLocaleString()}</div></div><div class="overflow-x-auto"><table class="w-full text-left text-sm min-w-[1000px]"><thead class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold"><tr><th class="p-4">日期 (點擊編輯)</th><th class="p-4">時段</th><th class="p-4">地點</th><th class="p-4">底薪</th><th class="p-4">津貼</th><th class="p-4">獎金</th><th class="p-4">罰款</th><th class="p-4 text-blue-500">全勤</th><th class="p-4 text-slate-500">其他</th><th class="p-4">備註</th><th class="p-4">小計</th></tr></thead><tbody class="divide-y divide-slate-100">${rowsHtml}</tbody><tfoot class="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td class="p-4" colspan="3 text-right">合計</td><td class="p-4">${sums.b.toLocaleString()}</td><td class="p-4">${sums.a.toLocaleString()}</td><td class="p-4 text-emerald-600">${sums.bo.toLocaleString()}</td><td class="p-4 text-red-500">${sums.p.toLocaleString()}</td><td class="p-4 text-blue-600">${sums.f.toLocaleString()}</td><td class="p-4 text-slate-500">${sums.o.toLocaleString()}</td><td class="p-4">-</td><td class="p-4 text-pink-600">NT$ ${grandTotal.toLocaleString()}</td></tr></tfoot></table></div>`;
+            }
+        };
+
+        window.renderPlannerResults = () => {
+            const year = document.getElementById('planYear').value, month = document.getElementById('planMonth').value, planner = document.getElementById('planSelect').value;
+            const container = document.getElementById('plannerResultsContainer'); if(!container) return;
+            let filtered = window.state.events.filter(e => e.date.startsWith(year) && e.plannerName !== "無 / 直客");
+            if (month && month !== '全部') { filtered = filtered.filter(e => e.date.split('-')[1] === month.toString().padStart(2, '0')); }
+            if (planner && planner !== "全部") filtered = filtered.filter(e => e.plannerName === planner);
+            const totalFee = filtered.reduce((sum, e) => sum + (e.referralFee || 0), 0);
+            const totalRevenue = filtered.reduce((sum, e) => sum + (e.totalAmount || 0), 0);
+            container.innerHTML = `<div class="p-6 bg-pink-50 border-b border-pink-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4"><div><div class="font-bold text-pink-700">綜合明細：${month && month !== '全部' ? month + '月 ' : ''}${filtered.length} 場次</div><div class="text-xs text-slate-400">查詢條件：${year}年 ${month && month !== '全部' ? month + '月' : ''}</div></div><div class="flex flex-col items-end"><div class="text-2xl font-black text-pink-600">介紹費總計：NT$ ${totalFee.toLocaleString()}</div><div class="text-xs font-bold text-slate-400">對應總營業額：NT$ ${totalRevenue.toLocaleString()}</div></div></div><div class="overflow-x-auto"><table class="w-full text-left text-sm min-w-[1000px]"><thead class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold"><tr><th class="p-4">日期</th><th class="p-4">地點 / 新人</th><th class="p-4">廠商/婚顧</th><th class="p-4">機型</th><th class="p-4">訂單總額</th><th class="p-4">介紹費金額</th><th class="p-4">狀態</th></tr></thead><tbody class="divide-y divide-slate-100">${filtered.map(e => `<tr><td class="p-4 font-bold text-slate-700">${e.date}</td><td class="p-4"><div class="font-medium">${e.location || '-'}</div><div class="text-[10px] text-slate-400">${e.clientName || '未填寫'} / ${e.sessionType}</div></td><td class="p-4"><div class="flex items-center gap-2"><span class="font-bold text-pink-600">${e.plannerName}</span>${!e.isReferralPaid ? `<label class="flex items-center gap-1 cursor-pointer bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-200 transition"><input type="checkbox" onchange="window.toggleReferralPaid('${e.id}')" class="w-3.5 h-3.5 accent-emerald-500"><span class="text-[10px] font-bold text-slate-500">已結清</span></label>` : ''}</div></td><td class="p-4 text-slate-500 font-medium">${e.machineType || '-'}</td><td class="p-4 text-slate-600">NT$ ${(e.totalAmount || 0).toLocaleString()}</td><td class="p-4 font-black text-orange-600">NT$ ${(e.referralFee || 0).toLocaleString()}</td><td class="p-4"><div class="flex flex-col"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-600 rounded text-[10px] font-bold w-fit mb-1">合作項目</span><span class="text-[10px] font-black ${e.isReferralPaid ? 'text-emerald-500' : 'text-slate-300'}">${e.isReferralPaid ? '● 已結清' : '○ 未結清'}</span></div></td></tr>`).join('')}${filtered.length === 0 ? '<tr><td colspan="7" class="p-12 text-center text-slate-400 font-bold">該月份尚無符合條件的婚顧場次明細</td></tr>' : ''}</tbody></table></div>`;
+        };
+
+        window.renderSunSunStats = () => {
+            const year = document.getElementById('sunYear').value, month = document.getElementById('sunMonth').value, container = document.getElementById('sunsunContainer'); if(!container) return;
+            let filtered = window.state.events.filter(e => e.isSunSun && e.date.startsWith(year)); 
+            if (month && month !== '全部') filtered = filtered.filter(e => e.date.split('-')[1] === month.toString().padStart(2, '0'));
+            let totalSalary = 0, staffStats = {};
+            const rowsHtml = filtered.map(e => { let currentEventStaffSalary = 0; for(let i=1; i<=4; i++) { const name = e[`staff${i}Name`]; if (name && name !== "尚未指派") { const sub = (e[`staff${i}Base`]||0) + (e[`staff${i}Adj`]||0) + (e[`staff${i}Bonus`]||0) - (e[`staff${i}Penalty`]||0) + (e[`staff${i}FullAttendance`]||0) + (e[`staff${i}OtherAmount`]||0); currentEventStaffSalary += sub; staffStats[name] = (staffStats[name] || 0) + sub; } } if(e.deliveryStaff && e.deliveryStaff !== "尚未指派"){ currentEventStaffSalary += (e.deliveryBase || 0); staffStats[e.deliveryStaff] = (staffStats[e.deliveryStaff] || 0) + (e.deliveryBase || 0); } totalSalary += currentEventStaffSalary; return `<tr><td class="p-4 font-bold">${e.date}</td><td class="p-4">${e.sessionType}</td><td class="p-4">${e.location || '-'}</td><td class="p-4">${[e.staff1Name, e.staff2Name, e.staff3Name, e.staff4Name].filter(n => n && n !== "尚未指派").join(' / ')} ${e.deliveryStaff !== '尚未指派' ? '(運：' + e.deliveryStaff + ')' : ''}</td><td class="p-4 font-bold text-amber-600">NT$ ${currentEventStaffSalary.toLocaleString()}</td></tr>`; }).join('');
+            container.innerHTML = `<div class="p-6 bg-amber-50 border-b border-amber-100 flex justify-between items-center"><div class="font-bold text-amber-700">孫孫統計：共 ${filtered.length} 場次</div><div class="text-2xl font-black text-amber-600">孫孫人員總支出：NT$ ${totalSalary.toLocaleString()}</div></div><div class="grid grid-cols-2 md:grid-cols-4 gap-4 p-6 bg-slate-50/50">${Object.entries(staffStats).map(([name, sum]) => `<div class="bg-white p-4 rounded-xl border border-amber-100 shadow-sm"><div class="text-[10px] font-bold text-slate-400 uppercase">${name} (孫孫小計)</div><div class="text-lg font-black text-amber-600">NT$ ${sum.toLocaleString()}</div></div>`).join('') || '<div class="text-slate-400 text-sm">尚無資料</div>'}</div><table class="w-full text-left text-sm"><thead class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold"><tr><th class="p-4">日期</th><th class="p-4">時段</th><th class="p-4">地點</th><th class="p-4">工作人員</th><th class="p-4">本場薪資合計</th></tr></thead><tbody class="divide-y divide-slate-100">${rowsHtml || '<tr><td colspan="5" class="p-8 text-center text-slate-400">尚無場次紀錄</td></tr>'}</tbody></table>`;
+        };
+
+        window.renderStats = () => {
+            const container = document.getElementById('machineStats'); if(!container) return;
+            const counts = {};
+            (window.state.machineTypes || []).forEach(type => counts[type] = 0);
+            // 排除「孫孫」與「婚展」後進行統計分析
+            window.state.events.filter(e => !e.isSunSun && e.machineType !== '婚展').forEach(e => { 
+                if(counts[e.machineType] !== undefined) counts[e.machineType]++; 
+                else if (e.machineType) { 
+                    counts[e.machineType] = (counts[e.machineType] || 0) + 1;
+                }
+            });
+            container.innerHTML = Object.entries(counts).map(([type, count]) => `<div class="bg-white p-8 rounded-2xl border border-slate-200 custom-shadow text-center"><div class="text-slate-400 font-bold mb-2">${type}機型總場次 (排除孫/婚展)</div><div class="text-5xl font-black text-pink-600">${count}</div></div>`).join('');
+        };
+
+        window.renderConsumables = () => {
+            const container = document.getElementById('consumablesList'); if(!container) return;
+            const monthFilter = document.getElementById('conMonthFilter').value;
+            let list = [...window.state.consumables].sort((a, b) => b.date.localeCompare(a.date));
+            if (monthFilter !== '全部') list = list.filter(c => c.date.split('-')[1] === monthFilter.toString().padStart(2, '0'));
+            const total = list.reduce((sum, c) => sum + c.amount, 0), categoryStats = {};
+            list.forEach(c => { categoryStats[c.name] = (categoryStats[c.name] || 0) + c.amount; });
+            document.getElementById('consumablesCategorySummary').innerHTML = Object.entries(categoryStats).map(([name, amount]) => `<div class="bg-white p-4 rounded-xl border-l-4 border-blue-500 shadow-sm"><div class="text-[10px] font-bold text-slate-400 uppercase">${name} 總計</div><div class="text-lg font-black text-slate-800">NT$ ${amount.toLocaleString()}</div></div>`).join('');
+            container.innerHTML = `<div class="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center"><div class="font-bold text-slate-700">清單內容 (${list.length} 筆)</div><div class="font-black text-pink-600">本頁耗材支出總計：NT$ ${total.toLocaleString()}</div></div><table class="w-full text-left text-sm"><thead class="bg-slate-100 text-slate-500 font-bold"><tr><th class="p-4">日期</th><th class="p-4">項目</th><th class="p-4">數量</th><th class="p-4">總金額</th><th class="p-4">操作</th></tr></thead><tbody class="divide-y divide-slate-100">${list.map(c => `<tr><td class="p-4">${c.date}</td><td class="p-4 font-bold text-blue-600">${c.name}</td><td class="p-4">${c.qty}</td><td class="p-4 font-bold text-pink-600">NT$ ${c.amount.toLocaleString()}</td><td class="p-4 flex gap-2"><button onclick="window.editConsumable('${c.id}')" class="text-blue-400 hover:text-blue-600">✏️</button><button onclick="window.deleteConsumable('${c.id}')" class="text-red-400 hover:text-red-600">🗑️</button></td></tr>`).join('')}</tbody></table>`;
+        };
+
+        window.updateDropdowns = () => {
+            document.querySelectorAll('.staff-select').forEach(s => {
+                const val = s.value; let list = [...window.state.staff];
+                if (s.id === 'payStaff' && !list.includes("全部")) { list = ["全部", ...list]; }
+                s.innerHTML = list.map(name => `<option value="${name}">${name}</option>`).join('');
+                if (list.includes(val)) s.value = val; else if (s.id === 'payStaff' && !val) s.value = "全部";
+            });
+            document.querySelectorAll('.planner-select').forEach(s => {
+                const val = s.value; let list = [...window.state.planners];
+                if (s.id === 'planSelect') { list = list.filter(n => n !== "無 / 直客"); if (!list.includes("全部")) list.unshift("全部"); }
+                s.innerHTML = list.map(name => `<option value="${name}">${name}</option>`).join('');
+                if (list.includes(val)) s.value = val; else if (s.id === 'planSelect' && !val) s.value = "全部";
+            });
+            document.querySelectorAll('.consumable-select').forEach(s => {
+                const val = s.value; s.innerHTML = (window.state.consumableItems || []).map(name => `<option value="${name}">${name}</option>`).join('');
+                if (window.state.consumableItems && window.state.consumableItems.includes(val)) s.value = val;
+            });
+            document.querySelectorAll('.machine-type-select').forEach(s => {
+                const val = s.value; s.innerHTML = (window.state.machineTypes || []).map(type => `<option value="${type}">${type}</option>`).join('');
+                if (window.state.machineTypes && window.state.machineTypes.includes(val)) s.value = val;
+            });
+        };
+
+        window.renderStaffList = () => {
+            const container = document.getElementById('staffList'); if(!container) return;
+            container.innerHTML = window.state.staff.filter(n => n !== "尚未指派").map(name => `
+                <div class="p-4 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
+                    <div class="flex justify-between items-center gap-2"><input type="text" value="${name}" onchange="window.renameStaff('${name}', this.value)" class="flex-1 bg-transparent font-bold text-slate-700 text-lg border-b border-transparent hover:border-slate-300 focus:border-pink-500 focus:outline-none transition"><button onclick="window.removeStaff('staff', '${name}')" class="text-red-400 hover:text-red-600 text-sm whitespace-nowrap">移除</button></div>
+                    <div class="flex items-center gap-2"><span class="text-[10px] font-black text-indigo-500 uppercase">LINE ID:</span><input type="text" placeholder="輸入 LINE User ID" value="${window.state.staffLineIds[name] || ''}" onchange="window.saveStaffLineId('${name}', this.value)" class="flex-1 p-1.5 border border-slate-200 rounded text-xs"></div>
+                </div>
+            `).join('');
+        };
+
+        window.renderPlannerList = () => {
+            const container = document.getElementById('plannerList'); if(!container) return;
+            container.innerHTML = window.state.planners.filter(n => n !== "無 / 直客").map(name => `<div class="flex justify-between items-center p-3 bg-pink-50 rounded-xl border border-pink-100"><span class="font-bold text-pink-700">${name}</span><button onclick="window.removeStaff('planner', '${name}')" class="text-red-400 hover:text-red-600">移除</button></div>`).join('');
+        };
+
+        window.renderMachineTypeList = () => {
+            const container = document.getElementById('machineTypeList'); if(!container) return;
+            container.innerHTML = (window.state.machineTypes || []).map(type => `<div class="flex justify-between items-center p-3 bg-pink-50 rounded-xl border border-pink-100"><span class="font-bold text-pink-700">${type}</span><button onclick="window.removeStaff('machine', '${type}')" class="text-red-400 hover:text-red-600">移除</button></div>`).join('');
+        };
+
+        window.renderConsumableItemList = () => {
+            const container = document.getElementById('consumableItemList'); if (!container) return;
+            container.innerHTML = (window.state.consumableItems || []).map(name => `<div class="flex justify-between items-center p-3 bg-blue-50 rounded-xl border border-blue-100"><span class="font-bold text-blue-700">${name}</span><button onclick="window.removeStaff('consumable', '${name}')" class="text-red-400 hover:text-red-600">移除</button></div>`).join('');
+        };
+
+        window.renderMonthlySalaryInputs = () => {
+            const container = document.getElementById('monthlySalaryInputs'); if(!container) return;
+            const month = document.getElementById('salaryMonthPicker').value; if (!month) return container.innerHTML = '';
+            const [y, m] = month.split('-').map(Number); const prevDate = new Date(y, m - 2, 1);
+            const prevMonth = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+            container.innerHTML = window.state.staff.filter(n => n !== "尚未指派").map(name => {
+                let val = window.state.monthlySalaries[`${name}_${month}`];
+                let isInherited = false; if (val === undefined || val === null || val === '') { val = window.state.monthlySalaries[`${name}_${prevMonth}`] || ''; isInherited = (val !== ''); }
+                return `<div class="flex items-center space-x-2"><div class="flex-1 text-xs font-bold text-slate-500 truncate">${name}</div><input type="number" placeholder="${isInherited ? '記憶自上月' : '設定底薪'}" data-name="${name}" value="${val}" class="w-32 p-2 border border-slate-200 rounded-lg text-right monthly-base-input ${isInherited ? 'bg-slate-50 border-dashed' : ''}"></div>`;
+            }).join('');
+        };
+
+        window.initYearOptions = () => {
+            const year = new Date().getFullYear();
+            const selects = ['financeYear', 'planYear', 'payYear', 'sunYear', 'scheduleYear'];
+            selects.forEach(id => {
+                const s = document.getElementById(id); if (!s) return;
+                const oldVal = s.value; s.innerHTML = '';
+                for (let i = year + 1; i >= year - 2; i--) {
+                    const opt = document.createElement('option'); opt.value = i; opt.innerText = `${i} 年`;
+                    if (i === year) opt.selected = true; s.appendChild(opt);
+                }
+                if (oldVal) s.value = oldVal;
+            });
+        };
+
+        window.initEventSpecificFilters = () => {
+            const year = new Date().getFullYear();
+            const fy = document.getElementById('filterYear');
+            if (fy) {
+                fy.innerHTML = '<option value="全部">全部年份</option>';
+                for (let i = year + 1; i >= year - 2; i--) { fy.innerHTML += `<option value="${i}">${i} 年</option>`; }
+            }
+            const fd = document.getElementById('filterDay');
+            if (fd) {
+                fd.innerHTML = '<option value="全部">全部日期</option>';
+                for (let i = 1; i <= 31; i++) { fd.innerHTML += `<option value="${String(i).padStart(2, '0')}">${i} 日</option>`; }
+            }
+        };
+
+        window.openCalendar = (year, month) => {
+            const body = document.getElementById('calendarBody');
+            const title = document.getElementById('calendarTitle');
+            title.innerText = `${year}年 ${month}月 場次月曆`;
+            const firstDay = new Date(year, month - 1, 1).getDay();
+            const daysInMonth = new Date(year, month, 0).getDate();
+            let html = `<div class="calendar-grid"><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">日</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">一</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">二</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">三</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">四</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">五</div><div class="bg-slate-100 p-2 text-center text-xs font-bold text-slate-500">六</div>`;
+            for (let i = 0; i < firstDay; i++) { html += `<div class="calendar-day bg-slate-50/50"></div>`; }
+            for (let day = 1; day <= daysInMonth; day++) {
+                const dateString = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const dayEvents = window.state.events.filter(e => e.date === dateString);
+                const isMarked = dayEvents.length > 0;
+                html += `<div class="calendar-day ${isMarked ? 'day-has-event' : ''} cursor-pointer" onclick="window.selectCalendarDate('${dateString}')"><div class="text-sm font-bold ${isMarked ? 'text-pink-600' : 'text-slate-700'}">${day}</div><div class="mt-1 flex flex-wrap gap-1">${dayEvents.map(ev => `<span class="event-dot"></span>`).join('')}</div></div>`;
+            }
+            html += `</div>`;
+            body.innerHTML = html;
+            document.getElementById('calendarModal').classList.add('active');
+        };
+        window.closeCalendar = () => document.getElementById('calendarModal').classList.remove('active');
+        window.selectCalendarDate = (date) => { document.getElementById('filterDate').value = date; window.closeCalendar(); window.renderEventList(); };
+
+        window.openEventModal = (id = null, origin = 'events') => {
+            const form = document.getElementById('eventForm'); form.reset(); window.updateDropdowns();
+            window.clearVenueMap(); 
+            window.modalOrigin = origin; // 記錄開啟視窗的來源頁面
+
+            if (id) {
+                const e = window.state.events.find(ev => ev.id === id);
+                document.getElementById('eventId').value = e.id; document.getElementById('date').value = e.date; document.getElementById('sessionType').value = e.sessionType; document.getElementById('machineType').value = e.machineType; document.getElementById('machineId').value = e.machineId || '';
+                document.getElementById('clientName').value = e.clientName || ''; document.getElementById('location').value = e.location || ''; document.getElementById('floor').value = e.floor || ''; document.getElementById('sortOrder').value = e.sortOrder || 0;
+                document.getElementById('isPlannerEvent').checked = !!e.isPlannerEvent; document.getElementById('hasTV').checked = !!e.hasTV; document.getElementById('hasPhone').checked = !!e.hasPhone; document.getElementById('needsCutter').checked = !!e.needsCutter;
+                document.getElementById('enableQRCode').checked = !!e.enableQRCode; document.getElementById('enableGIF').checked = !!e.enableGIF; document.getElementById('enableBWFilter').checked = !!e.enableBWFilter; document.getElementById('tableCardCount').value = e.tableCardCount || 0;
+                document.getElementById('arrivalTime').value = e.arrivalTime || ''; document.getElementById('serviceTime').value = e.serviceTime || ''; document.getElementById('eventNotes').value = e.eventNotes || '';
+                document.getElementById('totalAmount').value = e.totalAmount || 0; document.getElementById('depositAmount').value = e.depositAmount || 0; document.getElementById('balance').value = e.balance || 0; document.getElementById('hasInvoice').checked = !!e.hasInvoice;
+                document.getElementById('taxAmount').value = e.taxAmount || 0; document.getElementById('freightFee').value = e.freightFee || 0; document.getElementById('plannerName').value = e.plannerName || "無 / 直客"; document.getElementById('referralFee').value = e.referralFee || 0; document.getElementById('isSunSun').checked = !!e.isSunSun;
+                document.getElementById('deliveryStaff').value = e.deliveryStaff || "尚未指派"; document.getElementById('deliveryBase').value = e.deliveryBase || 0; document.getElementById('deliveryLoadInfo').value = e.deliveryLoadInfo || ""; document.getElementById('deliveryDestInfo').value = e.deliveryDestInfo || "";
+                document.getElementById('deliveryStrikeInfo').value = e.deliveryStrikeInfo || ""; document.getElementById('deliveryHandoverStaff').value = e.deliveryHandoverStaff || "尚未指派";
+                document.getElementById('cardBgColor').value = e.cardBgColor || (e.sessionType === '午宴' ? '#eff6ff' : '#fef2f2');
+                
+                if (e.venueMap) {
+                    document.getElementById('venueMapData').value = e.venueMap;
+                    document.getElementById('venueMapImg').src = e.venueMap;
+                    document.getElementById('venueMapPreview').classList.remove('hidden');
+                }
+
+                for(let i=1; i<=4; i++) {
+                    const bonusVal = e[`staff${i}Bonus`] || 0;
+                    document.getElementById(`staff${i}Name`).value = e[`staff${i}Name`] || "尚未指派"; document.getElementById(`staff${i}Base`).value = e[`staff${i}Base`] || 0; document.getElementById(`staff${i}Adj`).value = e[`staff${i}Adj`] || 0; 
+                    document.getElementById(`staff${i}Bonus`).value = bonusVal;
+                    document.getElementById(`staff${i}BonusCheck`).checked = bonusVal > 0;
+                    document.getElementById(`staff${i}Penalty`).value = e[`staff${i}Penalty`] || 0; document.getElementById(`staff${i}FullAttendance`).value = e[`staff${i}FullAttendance`] || 0; document.getElementById(`staff${i}OtherAmount`).value = e[`staff${i}OtherAmount`] || 0; document.getElementById(`staff${i}OtherRemark`).value = e[`staff${i}OtherRemark`] || '';
+                }
+                document.getElementById('modalTitle').innerText = "編輯場次詳情";
+            } else {
+                document.getElementById('eventId').value = ''; document.getElementById('modalTitle').innerText = "新增場次"; document.getElementById('date').value = new Date().toISOString().split('T')[0];
+                document.getElementById('deliveryStaff').value = document.getElementById('deliveryHandoverStaff').value = "尚未指派"; document.getElementById('cardBgColor').value = "#ffffff";
+                for(let i=1; i<=4; i++) {
+                    document.getElementById(`staff${i}BonusCheck`).checked = false;
+                }
+            }
+            document.getElementById('eventModal').classList.add('active');
+        };
+        window.closeEventModal = () => document.getElementById('eventModal').classList.remove('active');
+
+        // 獎金勾選連動
+        window.toggleBonus = (i, checked) => {
+            const input = document.getElementById(`staff${i}Bonus`);
+            if (checked) {
+                if (!input.value || Number(input.value) === 0) input.value = 500;
+            } else {
+                input.value = 0;
+            }
+        };
+
+        window.handleVenueMapUpload = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const base64 = event.target.result;
+                document.getElementById('venueMapData').value = base64;
+                document.getElementById('venueMapImg').src = base64;
+                document.getElementById('venueMapPreview').classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        };
+
+        window.clearVenueMap = () => {
+            document.getElementById('venueMapData').value = "";
+            document.getElementById('venueMapImg').src = "";
+            document.getElementById('venueMapInput').value = "";
+            document.getElementById('venueMapPreview').classList.add('hidden');
+        };
+
+        window.saveEvent = async () => {
+            const id = document.getElementById('eventId').value || Date.now().toString(), data = { id };
+            data.date = document.getElementById('date').value; data.sessionType = document.getElementById('sessionType').value; data.machineType = document.getElementById('machineType').value; data.machineId = document.getElementById('machineId').value;
+            data.clientName = document.getElementById('clientName').value; data.location = document.getElementById('location').value; data.floor = document.getElementById('floor').value; data.sortOrder = Number(document.getElementById('sortOrder').value) || 0;
+            data.isPlannerEvent = document.getElementById('isPlannerEvent').checked; data.hasTV = document.getElementById('hasTV').checked; data.hasPhone = document.getElementById('hasPhone').checked; data.needsCutter = document.getElementById('needsCutter').checked;
+            data.enableQRCode = document.getElementById('enableQRCode').checked; data.enableGIF = document.getElementById('enableGIF').checked; data.enableBWFilter = document.getElementById('enableBWFilter').checked; data.tableCardCount = Number(document.getElementById('tableCardCount').value);
+            data.arrivalTime = document.getElementById('arrivalTime').value; data.serviceTime = document.getElementById('serviceTime').value; data.eventNotes = document.getElementById('eventNotes').value; data.totalAmount = Number(document.getElementById('totalAmount').value);
+            data.depositAmount = Number(document.getElementById('depositAmount').value); data.balance = Number(document.getElementById('balance').value); data.hasInvoice = document.getElementById('hasInvoice').checked; data.taxAmount = Number(document.getElementById('taxAmount').value);
+            data.freightFee = Number(document.getElementById('freightFee').value); data.plannerName = document.getElementById('plannerName').value; data.referralFee = Number(document.getElementById('referralFee').value); data.isSunSun = document.getElementById('isSunSun').checked;
+            data.deliveryStaff = document.getElementById('deliveryStaff').value; data.deliveryBase = Number(document.getElementById('deliveryBase').value); data.deliveryLoadInfo = document.getElementById('deliveryLoadInfo').value; data.deliveryDestInfo = document.getElementById('deliveryDestInfo').value;
+            data.deliveryStrikeInfo = document.getElementById('deliveryStrikeInfo').value; data.deliveryHandoverStaff = document.getElementById('deliveryHandoverStaff').value;
+            data.cardBgColor = document.getElementById('cardBgColor').value;
+            data.venueMap = document.getElementById('venueMapData').value;
+
+            for(let i=1; i<=4; i++) {
+                data[`staff${i}Name`] = document.getElementById(`staff${i}Name`).value; data[`staff${i}Base`] = Number(document.getElementById(`staff${i}Base`).value); data[`staff${i}Adj`] = Number(document.getElementById(`staff${i}Bonus`).value) ? 0 : Number(document.getElementById(`staff${i}Adj`).value); data[`staff${i}Bonus`] = Number(document.getElementById(`staff${i}Bonus`).value);
+                data[`staff${i}Penalty`] = Number(document.getElementById(`staff${i}Penalty`).value); data[`staff${i}FullAttendance`] = Number(document.getElementById(`staff${i}FullAttendance`).value); data[`staff${i}OtherAmount`] = Number(document.getElementById(`staff${i}OtherAmount`).value); data[`staff${i}OtherRemark`] = document.getElementById(`staff${i}OtherRemark`).value;
+            }
+            const idx = window.state.events.findIndex(e => e.id === id); if (idx > -1) window.state.events[idx] = data; else window.state.events.push(data);
+            window.closeEventModal(); 
+
+            // 根據來源頁面決定重新整理哪一個分頁
+            if (window.modalOrigin === 'payroll') {
+                window.renderPayroll();
+            } else {
+                window.renderEventList();
+            }
+
+            await syncToCloud();
+        };
+
+        window.deleteEvent = async (id) => { if (confirm('確定刪除此場次？')) { window.state.events = window.state.events.filter(e => e.id !== id); window.renderEventList(); await syncToCloud(); } };
+        window.calculateBalance = () => { const total = Number(document.getElementById('totalAmount').value) || 0; const deposit = Number(document.getElementById('depositAmount').value) || 0; document.getElementById('balance').value = total - deposit; };
+        window.autoFillBaseSalary = (type, name) => { const dateVal = document.getElementById('date').value; if (!dateVal) return; const month = dateVal.slice(0, 7); const currentKey = `${name}_${month}`; let salary = window.state.monthlySalaries[currentKey] || 0; const targetId = (type === 'delivery') ? 'deliveryBase' : `staff${type}Base`; if (document.getElementById(targetId)) document.getElementById(targetId).value = salary; };
+        window.resetEventFilters = () => { document.getElementById('filterDate').value = ''; document.getElementById('filterYear').value = '全部'; document.getElementById('filterMonth').value = '全部'; document.getElementById('filterDay').value = '全部'; document.getElementById('filterSession').value = '全部'; window.renderEventList(); };
+        window.checkCalendarTrigger = () => { const year = document.getElementById('filterYear').value; const month = document.getElementById('filterMonth').value; if (year !== '全部' && month !== '全部') { window.openCalendar(parseInt(year), parseInt(month)); } };
+        window.exportData = () => { const blob = new Blob([JSON.stringify(window.state, null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `小姐愛拍照備份_${new Date().toISOString().split('T')[0]}.json`; a.click(); };
+        window.triggerImport = () => { const input = document.getElementById('importInput'); input.value = ''; input.click(); };
+        window.importData = (e) => { const file = e.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = async (event) => { try { isProcessingImport = true; let jsonText = event.target.result; if (jsonText.charCodeAt(0) === 0xFEFF) jsonText = jsonText.slice(1); const imported = JSON.parse(jsonText.trim()); window.state = { events: Array.isArray(imported.events) ? imported.events : [], consumables: Array.isArray(imported.consumables) ? imported.consumables : [], staff: Array.isArray(imported.staff) ? imported.staff : ["尚未指派"], staffLineIds: imported.staffLineIds || {}, lineConfig: imported.lineConfig || window.state.lineConfig, monthlySalaries: imported.monthlySalaries || {}, planners: Array.isArray(imported.planners) ? imported.planners : ["無 / 直客"], machineTypes: Array.isArray(imported.machineTypes) ? imported.machineTypes : ["蛇腹", "客製", "鏡面", "攝影師即拍即印", "香水機"], consumableItems: Array.isArray(imported.consumableItems) ? imported.consumableItems : ["相紙", "色帶", "裁刀", "其他"], scheduleOrder: imported.scheduleOrder || 'lunchFirst' }; window.updateDropdowns(); window.renderStaffList(); window.renderPlannerList(); window.renderMachineTypeList(); window.renderConsumableItemList(); window.renderMonthlySalaryInputs(); window.renderEventList(); refreshActiveTabs(); await syncToCloud(); isProcessingImport = false; alert("資料匯入成功！"); location.reload(); } catch (err) { isProcessingImport = false; alert("匯入失敗：檔案格式錯誤。"); } }; reader.readAsText(file); };
+
+        window.toggleReferralPaid = async (id) => {
+            const ev = window.state.events.find(e => e.id === id);
+            if (ev) {
+                ev.isReferralPaid = true;
+                window.renderPlannerResults();
+                await window.syncToCloud();
+            }
+        };
+
+        window.updateAllSalaries = () => {
+            [1, 2, 3, 4].forEach(i => {
+                const name = document.getElementById(`staff${i}Name`).value;
+                if (name !== "尚未指派") window.autoFillBaseSalary(i, name);
+            });
+            const delName = document.getElementById('deliveryStaff').value;
+            if (delName !== "尚未指派") window.autoFillBaseSalary('delivery', delName);
+        };
+
+        initApp();
+    </script>
+</body>
+</html>
